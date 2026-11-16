@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixel Diorama</title>
+<meta name="description" content="Turn any 3D model into a rotating pixel-art diorama. Runs in your browser.">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/addons/" } }
+</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Crect width='8' height='8' fill='%2307060f'/%3E%3Cpath d='M2 5h4v1H2z' fill='%234a2410'/%3E%3Cpath d='M3 2h2v3H3z' fill='%23f0b24a'/%3E%3Cpath d='M5 2h1v3H5z' fill='%23232c63'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+<main id="stage">
+  <canvas id="view" hidden></canvas>
+  <div id="empty">
+    <h1>Drop a 3D model</h1>
+    <p>It becomes a rotating pixel-art diorama. GLB, GLTF, FBX, OBJ, STL or PLY.<br>
+       Nothing is uploaded: the model stays in your browser.</p>
+    <button id="choose" class="primary">Choose a file</button>
+    <p class="hint">For a .gltf, select its .bin and texture files together with it.<br>
+       Free models: <a href="https://poly.pizza" target="_blank" rel="noopener">poly.pizza</a>,
+       <a href="https://kenney.nl/assets" target="_blank" rel="noopener">kenney.nl</a>,
+       <a href="https://sketchfab.com/features/free-3d-models" target="_blank" rel="noopener">sketchfab.com</a>.</p>
+  </div>
+  <div id="transport" hidden>
+    <button id="play" aria-label="Pause">Pause</button>
+    <input id="scrub" type="range" min="0" max="1" step="0.001" value="0" aria-label="Loop position">
+  </div>
+  <div id="toast" hidden></div>
+</main>
+<aside id="panel">
+  <header>
+    <div class="name">Pixel Diorama</div>
+    <div id="info" class="muted">No model yet</div>
+    <button id="open">Open model</button>
+  </header>
+  <div id="controls"></div>
+</aside>
+<input id="file" type="file" multiple hidden
+       accept=".glb,.gltf,.obj,.fbx,.stl,.ply,.bin,.mtl,.png,.jpg,.jpeg,.webp">
+<script type="module" src="./src/app.js"></script>
+</body>
+</html>
