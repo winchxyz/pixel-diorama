@@ -29,12 +29,12 @@ await page.waitForTimeout(800);
 await page.screenshot({ path: path.join(outDir, 'ui_loaded.png') });
 
 // open every section, switch the preset, shorten the loop for the export checks
-await page.evaluate(() => { for (const d of document.querySelectorAll('details')) d.open = true; });
-await page.selectOption('#controls select', 'Violet ruin');
+await page.selectOption('#controls select >> nth=0', 'Violet ruin');
 await page.evaluate(() => { window.pd.setParams({ seconds: 2, height: 180 }); });
 await page.waitForTimeout(600);
 await page.screenshot({ path: path.join(outDir, 'ui_open.png'), fullPage: false });
 
+await page.click('#goSave');
 const save = async (label) => {
   const [dl] = await Promise.all([
     page.waitForEvent('download', { timeout: 120000 }),

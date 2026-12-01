@@ -4,40 +4,66 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pixel Diorama</title>
-<meta name="description" content="Turn any 3D model into a rotating pixel-art diorama. Runs in your browser.">
+<meta name="description" content="Turn any 3D model into a pixel-art loop, with lamps, smoke and motion. Runs in your browser.">
+<meta name="theme-color" content="#0a0a0b">
+<meta property="og:title" content="Pixel Diorama">
+<meta property="og:description" content="Turn any 3D model into a pixel-art loop, with lamps, smoke and motion. Runs in your browser.">
+<meta property="og:image" content="https://winchxyz.github.io/pixel-diorama/docs/night.png">
+<meta name="twitter:card" content="summary_large_image">
 <script type="importmap">
 { "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/addons/" } }
 </script>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Crect width='8' height='8' fill='%2307060f'/%3E%3Cpath d='M2 5h4v1H2z' fill='%234a2410'/%3E%3Cpath d='M3 2h2v3H3z' fill='%23f0b24a'/%3E%3Cpath d='M5 2h1v3H5z' fill='%23232c63'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
 <link rel="stylesheet" href="./src/style.css">
 </head>
 <body>
-<main id="stage">
-  <canvas id="view" hidden></canvas>
-  <div id="empty">
-    <h1>Drop a 3D model</h1>
-    <p>It becomes a rotating pixel-art diorama. GLB, GLTF, FBX, OBJ, STL or PLY.<br>
-       Nothing is uploaded: the model stays in your browser.</p>
-    <button id="choose" class="primary">Choose a file</button>
-    <p class="hint">For a .gltf, select its .bin and texture files together with it.<br>
-       Free models: <a href="https://poly.pizza" target="_blank" rel="noopener">poly.pizza</a>,
-       <a href="https://kenney.nl/assets" target="_blank" rel="noopener">kenney.nl</a>,
-       <a href="https://sketchfab.com/features/free-3d-models" target="_blank" rel="noopener">sketchfab.com</a>.</p>
-  </div>
-  <div id="transport" hidden>
-    <button id="play" aria-label="Pause">Pause</button>
-    <input id="scrub" type="range" min="0" max="1" step="0.001" value="0" aria-label="Loop position">
-  </div>
-  <div id="toast" hidden></div>
-</main>
-<aside id="panel">
-  <header>
-    <div class="name">Pixel Diorama</div>
-    <div id="info" class="muted">No model yet</div>
-    <button id="open">Open model</button>
+<div id="amb" aria-hidden="true"></div>
+<div class="app">
+  <header class="top">
+    <div class="brand">
+      <img class="mark" src="./favicon.svg" width="34" height="34" alt="">
+      <h1>Pixel Diorama</h1>
+      <p class="lede">Any 3D model as a pixel-art loop.</p>
+    </div>
+    <a class="pill star" id="star" href="https://github.com/winchxyz/pixel-diorama" target="_blank" rel="noopener"
+       title="Star Pixel Diorama on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6l2.9 6.1 6.6.9-4.8 4.6 1.2 6.6L12 17.6l-5.9 3.2 1.2-6.6L2.5 9.6l6.6-.9z"/></svg><span>Star</span><b id="stars" hidden></b></a>
+    <button class="pill ghost" id="open" title="Open a 3D model. You can also drop one anywhere."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 19h14"/></svg><span>Open model</span></button>
+    <button class="pill primary" id="goSave" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></svg><span>Save</span></button>
   </header>
-  <div id="controls"></div>
-</aside>
+
+  <div class="view">
+    <main id="stage">
+      <canvas id="view" hidden aria-label="Pixel art preview"></canvas>
+      <div id="marks"></div>
+      <div id="empty">
+        <h2>Drop a 3D model</h2>
+        <p>It becomes a pixel-art loop: a turning diorama, or a still scene with its own lamps, smoke and motion.
+           Nothing is uploaded, the model stays in your browser.</p>
+        <div class="start">
+          <button id="sample" class="primary">Try the sample scene</button>
+          <button id="choose">Choose a file</button>
+        </div>
+        <p class="hint">GLB, GLTF, FBX, OBJ, STL or PLY. For a .gltf, select its .bin and textures with it.<br>
+           Free models: <a href="https://poly.pizza" target="_blank" rel="noopener">poly.pizza</a>,
+           <a href="https://kenney.nl/assets" target="_blank" rel="noopener">kenney.nl</a>,
+           <a href="https://sketchfab.com/features/free-3d-models" target="_blank" rel="noopener">sketchfab.com</a>.</p>
+      </div>
+      <div id="toast" hidden></div>
+    </main>
+    <div class="deck">
+      <p class="meta" id="info" aria-live="polite">No model yet</p>
+      <div id="transport" class="transport" hidden>
+        <button id="play" aria-label="Pause">Pause</button>
+        <input id="scrub" type="range" min="0" max="1" step="0.001" value="0" aria-label="Loop position">
+      </div>
+    </div>
+  </div>
+
+  <aside id="panel">
+    <nav id="tabs" class="seg" role="tablist" aria-label="Settings"></nav>
+    <div id="controls"></div>
+  </aside>
+</div>
 <input id="file" type="file" multiple hidden
        accept=".glb,.gltf,.obj,.fbx,.stl,.ply,.bin,.mtl,.png,.jpg,.jpeg,.webp">
 <script type="module" src="./src/app.js"></script>

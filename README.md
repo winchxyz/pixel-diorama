@@ -1,20 +1,64 @@
-# Pixel Diorama
+<h1 align="center"><img src="docs/logo.svg" width="356" alt="Pixel Diorama"></h1>
 
-Drop a 3D model, get a rotating pixel-art diorama. Runs in the browser, nothing is uploaded.
+<p align="center">
+  Turn any 3D model into a pixel-art loop, then light it with your own lamps.<br>
+  Runs in the browser. No install, no upload, no server.
+</p>
 
-**Try it:** https://winchxyz.github.io/pixel-diorama/
+<p align="center">
+  <a href="https://winchxyz.github.io/pixel-diorama/"><b>Open the live app →</b></a>
+</p>
+
+<p align="center">
+  <a href="https://winchxyz.github.io/pixel-diorama/"><img src="docs/night.gif" width="400" alt="A small Tokyo street corner at night as pixel art: warm shop light, a teal shop window, smoke from the roof"></a>
+  <a href="https://winchxyz.github.io/pixel-diorama/"><img src="docs/dusk.gif" width="400" alt="The same street corner at dusk, with a tram passing and petals falling"></a>
+</p>
+
+<p align="center"><sub>Both loops are the same model with two setups. Model: Littlest Tokyo by Glen Fox, CC BY 4.0.</sub></p>
 
 ## What it does
 
-- Reads GLB, GLTF, FBX, OBJ, STL and PLY. Skinned and animated models play their animation, looped to fit.
-- Draws the model at a low resolution (90 to 360 lines) and keeps the pixels hard.
-- Cuts the light into a few flat steps, with a separate shadow colour, so shapes read the way hand-drawn pixel art does.
-- Tints the scene with one colour ramp and keeps strong colours as accents. Or keeps the model's own colours.
-- Learns one short palette (4 to 48 colours) for the whole loop, so colours do not flicker between frames.
-- Adds a soft glow under the model, floating particles and an optional round base.
-- Exports a PNG frame, a GIF loop (exact palette, no colour loss) or an MP4 loop (H.264, exact frame timing).
+You drop a model. The editor draws it at a low resolution with hard pixels, cuts the light into a few flat steps and snaps every pixel to one short palette learned for the whole loop. Then you set the scene:
 
-Drag the picture to turn and tilt the camera. Scroll to zoom.
+| You do | You get |
+| --- | --- |
+| Click a wall, a window or a floor | A coloured lamp there, with shadows and an optional flicker |
+| Switch a lamp to *Water* | Moving light, as under an aquarium |
+| Click a chimney or a cup | Thin curling smoke |
+| Pick *Night street* or *Blue hour* | The daylight goes down and the lamps take over |
+| Press *Save* | A PNG, a GIF or an MP4 that loops without a jump |
+
+<p align="center">
+  <img src="docs/ui.png" alt="The editor: the scene on the left with a ring on every lamp, the lamp settings on the right">
+</p>
+
+## Features
+
+- **Your own models.** GLB, GLTF, FBX, OBJ, STL and PLY. Draco and meshopt compression are supported.
+- **A sample scene.** One click loads a detailed street corner with lamps and smoke already placed.
+- **Animation.** The model's own clips play, each a whole number of times, so the loop closes. Clips that move different parts play together; when they are alternatives (idle, walk, run), pick one.
+- **Two lenses.** Perspective or isometric. The camera turns around the model or stands still. Drag to turn and tilt, Shift-drag to slide the frame, scroll to zoom, double-click to centre.
+- **Lamps.** Up to six, each with a colour, power, reach, flicker and shadows. A ring marks each one on the scene: drag the ring to move the lamp.
+- **Water light.** A lamp that projects a moving web of light.
+- **Smoke.** One to three strands, with height, curl and colour.
+- **Glass.** Clear materials are drawn over the scene, so what is behind them stays visible.
+- **Glow.** Bright parts of the model bloom into the pixels around them.
+- **Air.** Up to 160 particles that rise, fall or hang.
+- **Ten looks.** Amber dusk, Violet ruin, Toxic lab, Swamp, Mint, Ember, Ink, Model colours, Night street and Blue hour. Each is a start: every colour and amount stays editable.
+- **Palette.** 4 to 48 colours, learned once for the whole loop, so colours do not flicker between frames. Optional ordered dither that eases off in the dark.
+- **Depth cues.** Darker creases, lighter outer edges and an optional outline, all taken from the depth buffer.
+- **Export.** PNG frame, GIF loop (exact palette, no colour loss) or MP4 loop (H.264, exact frame timing), from 1× to 8× with hard pixels.
+- **It remembers.** The setup of each model is kept in the browser and comes back when the same file is opened again.
+- **Private.** The model never leaves the browser. There is nothing to upload to.
+
+## Use it
+
+1. Open **https://winchxyz.github.io/pixel-diorama/**
+2. Drop a model on the stage, or press *Try the sample scene*.
+3. Pick a look. In *Scene*, press *Add lamp* and click the model.
+4. Press *Save* and choose PNG, GIF or Video.
+
+It needs a browser with WebGL 2 (current Chrome, Edge, Firefox and Safari).
 
 ## A good result needs a detailed model
 
@@ -24,17 +68,31 @@ Free models to try: [poly.pizza](https://poly.pizza), [kenney.nl](https://kenney
 
 ## How it works
 
-Each frame the model is drawn three times at the target size:
+```
+model ──► colour   own colours and textures, no light
+      ──► light    white surfaces: key light + shadows (R), sky (G), back light (B)
+      ──► lamps    white surfaces under the placed lamps, in full colour
+      ──► glow     emissive parts ──► blur ──► bloom;  then the particles
+      ──► over     smoke and glass, hidden where the scene is nearer
+                        │
+                        ▼
+        composite: tint ► light steps ► creases and edges ► + lamps ► + glow ► + smoke
+                        │
+                        ▼
+        final: ordered dither ► nearest colour of the loop's palette
+```
 
-1. **Colour**: the model's own colours and textures, with no light.
-2. **Light**: white surfaces under a key light with hard shadows, a sky fill and a back light, one colour channel each.
-3. **Glow**: emissive parts and the particles.
-
-A composite pass turns these into tinted, stepped colour and adds depth cues from the depth buffer (darker creases, lighter outer edges, an optional outline). A final pass snaps every pixel to the palette. The palette is learned once per loop from eight views with k-means.
+- **Everything is drawn at the target size**, 90 to 360 lines tall, and scaled up with hard pixels. Nothing is shrunk afterwards, so there are no half-covered pixels.
+- **Light steps.** The daylight is cut into two to six flat tones with a separate shadow colour. That is what makes shapes read the way hand-drawn pixel art does.
+- **Lamps** are real point and spot lights with shadow maps. They are added in linear light on top of the stepped daylight, so a dark scene can live on them alone.
+- **Water light** is a spot light with a projected pattern: the borders between moving cells of a noise field, drawn fresh every frame.
+- **Smoke** is a few camera-facing ribbons, at least one and a half pixels wide so no row is skipped, tested against the scene's depth.
+- **The loop closes** because every moving thing (clips, flicker, water, smoke, particles) depends on the loop position through whole-number frequencies only.
+- **The palette** is learned once per loop with k-means from eight moments of it. The background is always a colour of its own, so glow and smoke fade into it cleanly.
 
 No build step. Plain ES modules, [three.js](https://threejs.org) is vendored in `vendor/`.
 
-## Run it locally
+## Develop
 
 ```bash
 node tools/serve.mjs
@@ -42,10 +100,38 @@ node tools/serve.mjs
 
 Then open http://127.0.0.1:5187.
 
-`tools/shot.mjs`, `tools/export.mjs` and `tools/uitest.mjs` drive the page in headless Chrome for checks and batch exports. They need `playwright-core`.
+| File | What it holds |
+| --- | --- |
+| `src/engine.js` | The renderer: passes, shaders, lamps, smoke, camera, palette |
+| `src/app.js` | The editor: panel, placing, markers, export, saved setups |
+| `src/palette.js`, `src/gif.js`, `src/mp4.js` | k-means palette, GIF writer, MP4 writer (WebCodecs) |
+| `samples/` | The sample model and its setup |
+| `tools/` | Local server and headless checks |
 
-## Licences
+Headless renders for checking changes (they need `playwright-core`; set `PLAYWRIGHT` to its folder):
 
-Code: MIT, see `LICENSE`.
+```bash
+node tools/shot.mjs path/to/model.glb out 1 @setup.json 3
+```
+
+```bash
+node tools/scene.mjs out
+```
+
+`tools/logo.mjs` redraws the mark into `favicon.svg` and `docs/logo.svg`.
+
+## Limits
+
+- Lamps are capped at six: each one with shadows draws the scene six more times.
+- Glass is drawn as a flat tint. It does not bend or reflect what is behind it.
+- Skinned glass and animated materials are not handled.
+- Video needs WebCodecs for exact frame timing. Without it the editor records the canvas in real time.
+- A model with hundreds of thousands of triangles needs a real graphics card.
+
+## Credits and licences
+
+Code: [MIT](LICENSE).
+
+Sample model: [Littlest Tokyo](https://artstation.com/artwork/1AGwX) by [Glen Fox](https://artstation.com/glenatron), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It is used unchanged in `samples/` and shown in the images above.
 
 Bundled: three.js and its loaders (MIT), Draco decoder (Apache 2.0), meshoptimizer decoder (MIT), fflate (MIT), Inter typeface (SIL Open Font License 1.1).

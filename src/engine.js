@@ -26,6 +26,7 @@ export const DEFAULTS = {
   lightAz: 50,
   lightEl: 42,
   exposure: 1.0,
+  daylight: 1.0,
   bands: 4,
   soft: 0.0,
   fill: 0.3,
@@ -36,17 +37,36 @@ export const DEFAULTS = {
   // stage
   bg: '#07060f',
   glow: 0.7,
+  bloom: 0.5,
   particles: 24,
   particleCol: '#ffd978',
+  particleMove: 'Rise',
+  particleSize: 1,
   base: false,
   // camera
+  lens: 'Perspective',
   camEl: 26,
   zoom: 1.0,
+  panX: 0,
+  panY: 0,
   startAngle: -30,
   turns: 1,
   push: 0.2,
   seconds: 12,
+  // motion
+  clip: 'All',
+  animSpeed: 1,
 };
+
+export const MAX_LAMPS = 6;
+export const LAMP = {
+  kind: 'Lamp', color: '#ffb469', power: 1, range: 1, lift: 0.12, flicker: 0, shadow: true,
+};
+export const SMOKE = {
+  kind: 'Smoke', color: '#dcdce6', amount: 0.7, height: 0.5, spread: 0.06, strands: 2, lift: 0,
+};
+const SEG = 40;
+const STRANDS = 3;
 
 const ASPECTS = { '16:9': 16 / 9, '1:1': 1, '4:5': 4 / 5, '9:16': 9 / 16 };
 const MAX_PAL = 64;
@@ -73,10 +93,17 @@ uniform sampler2D tAlbedo;
 uniform sampler2D tLight;
 uniform sampler2D tEmis;
 uniform sampler2D tDepth;
+uniform sampler2D tLocal;
+uniform sampler2D tFx;
+uniform sampler2D tBloom;
 uniform vec2 uRes;
 uniform float uNear;
 uniform float uFar;
 uniform int uMode;
+uniform int uOrtho;
+uniform float uDay;
+uniform float uBloom;
+uniform vec3 uBg;
 uniform vec3 uLightCol;
 uniform vec3 uDarkCol;
 uniform vec3 uShadowCol;
@@ -96,16 +123,24 @@ uniform float uOutline;
 varying vec2 vUv;
 ${COMMON}
 float viewZ(vec2 uv) {
-  float z = texture2D(tDepth, uv).x * 2.0 - 1.0;
+  float d = texture2D(tDepth, uv).x;
+  if (uOrtho == 1) return uNear + d * (uFar - uNear);
+  float z = d * 2.0 - 1.0;
   return 2.0 * uNear * uFar / (uFar + uNear - z * (uFar - uNear));
 }
 void main() {
   vec4 A = texture2D(tAlbedo, vUv);
   vec4 E = texture2D(tEmis, vUv);
   float em = max(E.r, max(E.g, E.b));
+  vec4 F = texture2D(tFx, vUv);
+  vec3 B = texture2D(tBloom, vUv).rgb * uBloom;
   if (A.a < 0.5) {
-    // nothing here, or a particle floating over the background
-    gl_FragColor = em > 0.04 ? vec4(toGamma(E.rgb), 1.0) : vec4(0.0);
+    // nothing here, or a particle, glow or smoke over the background
+    vec3 o = toGamma(pow(uBg, vec3(2.2)) + E.rgb + B);
+    o = o * (1.0 - F.a) + F.rgb;
+    vec3 far = abs(o - uBg);
+    if (uMode == 1 || max(far.r, max(far.g, far.b)) < 0.012) { gl_FragColor = vec4(0.0); return; }
+    gl_FragColor = vec4(o, 1.0);
     return;
   }
   vec3 a = toGamma(A.rgb);
@@ -162,7 +197,12 @@ void main() {
     c = mix(c, uShadowCol * 0.35, uOutline * edge);
   }
 
+  // lamps add their own colour on top of the daylight, in linear light
+  vec3 lamp = texture2D(tLocal, vUv).rgb * (1.0 - 0.5 * uCreases * crease);
+  c = toGamma(pow(c * uDay, vec3(2.2)) + pow(c0, vec3(2.2)) * lamp + B);
+
   if (em > 0.04) c = mix(c, toGamma(min(E.rgb, vec3(1.0))), smoothstep(0.04, 0.35, em));
+  c = c * (1.0 - F.a) + F.rgb;
   gl_FragColor = vec4(c, 1.0);
 }
 `;
@@ -191,7 +231,8 @@ void main() {
     gl_FragColor = vec4(lv < 0.5 ? uBg : (lv < 1.5 ? uHalo1 : uHalo2), 1.0);
     return;
   }
-  vec3 q = c.rgb + (b - 0.5) * uDither;
+  // dark tones sit close together: full-strength dither there reads as noise, so it eases off
+  vec3 q = c.rgb + (b - 0.5) * uDither * mix(0.2, 1.0, smoothstep(0.0, 0.45, luma(c.rgb)));
   if (uPalN > 0) {
     float bd = 1e9;
     vec3 bc = q;
@@ -201,6 +242,9 @@ void main() {
       float dd = dot(d * d, vec3(2.0, 4.0, 3.0));
       if (dd < bd) { bd = dd; bc = uPal[i]; }
     }
+    // the background is always a colour of its own, so glow and smoke fade into it cleanly
+    vec3 db = q - uBg;
+    if (dot(db * db, vec3(2.0, 4.0, 3.0)) < bd) bc = uBg;
     q = bc;
   }
   gl_FragColor = vec4(q, 1.0);
@@ -211,6 +255,81 @@ const COPY = /* glsl */ `
 uniform sampler2D tMap;
 varying vec2 vUv;
 void main() { gl_FragColor = texture2D(tMap, vUv); }
+`;
+
+const BLUR = /* glsl */ `
+uniform sampler2D tMap;
+uniform vec2 uStep;
+varying vec2 vUv;
+void main() {
+  vec3 s = texture2D(tMap, vUv).rgb * 0.227;
+  s += (texture2D(tMap, vUv + uStep * 1.0).rgb + texture2D(tMap, vUv - uStep * 1.0).rgb) * 0.1945;
+  s += (texture2D(tMap, vUv + uStep * 2.0).rgb + texture2D(tMap, vUv - uStep * 2.0).rgb) * 0.1216;
+  s += (texture2D(tMap, vUv + uStep * 3.0).rgb + texture2D(tMap, vUv - uStep * 3.0).rgb) * 0.0541;
+  s += (texture2D(tMap, vUv + uStep * 4.0).rgb + texture2D(tMap, vUv - uStep * 4.0).rgb) * 0.0162;
+  gl_FragColor = vec4(s, 1.0);
+}
+`;
+
+// Light through moving water: a web of bright lines, periodic in uT.
+const WATER = /* glsl */ `
+uniform float uT;
+uniform float uCycles;
+varying vec2 vUv;
+vec2 hash2(vec2 p) {
+  p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+  return fract(sin(p) * 43758.5453);
+}
+float web(vec2 p) {
+  vec2 ip = floor(p);
+  vec2 fp = fract(p);
+  float f1 = 8.0;
+  float f2 = 8.0;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      vec2 g = vec2(float(x), float(y));
+      vec2 h = hash2(ip + g);
+      vec2 o = 0.5 + 0.4 * vec2(cos(6.2831853 * (uT * uCycles + h.x)), sin(6.2831853 * (uT * uCycles + h.y)));
+      float d = length(g + o - fp);
+      if (d < f1) { f2 = f1; f1 = d; } else if (d < f2) { f2 = d; }
+    }
+  }
+  return f2 - f1;
+}
+void main() {
+  vec2 p = vUv * 5.0;
+  float c = pow(1.0 - smoothstep(0.0, 0.35, web(p)), 3.0)
+          + 0.5 * pow(1.0 - smoothstep(0.0, 0.3, web(p * 1.7 + 3.1)), 3.0);
+  float edge = smoothstep(0.5, 0.28, length(vUv - 0.5));
+  gl_FragColor = vec4(vec3((0.1 + 1.7 * c) * edge), 1.0);
+}
+`;
+
+// Smoke and glass: drawn over the finished scene, hidden where the scene is nearer.
+const FX_VERT = /* glsl */ `
+#ifdef USE_AALPHA
+attribute float aAlpha;
+#endif
+varying float vAlpha;
+void main() {
+  #ifdef USE_AALPHA
+  vAlpha = aAlpha;
+  #else
+  vAlpha = 1.0;
+  #endif
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+const FX_FRAG = /* glsl */ `
+uniform sampler2D tDepth;
+uniform vec2 uRes;
+uniform vec3 uColor;
+uniform float uOpacity;
+varying float vAlpha;
+void main() {
+  if (gl_FragCoord.z > texture2D(tDepth, gl_FragCoord.xy / uRes).x) discard;
+  gl_FragColor = vec4(uColor, uOpacity * vAlpha);
+}
 `;
 
 function rng(seed) {
@@ -245,12 +364,23 @@ export class Engine {
     this.renderer.setClearColor(0x000000, 0);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(FOV, 16 / 9, 0.1, 50);
+    this.persp = new THREE.PerspectiveCamera(FOV, 16 / 9, 0.1, 50);
+    this.ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 50);
+    this.camera = this.persp;
     this.holder = new THREE.Group();
     this.scene.add(this.holder);
     this.meshes = [];
+    this.glass = [];
     this.mixer = null;
-    this.clip = null;
+    this.clips = [];
+    this.actions = [];
+    this.lights = [];        // lamps the user placed: plain data, see LAMP
+    this.fx = [];            // smoke sources: plain data, see SMOKE
+    this._lampObjs = new Map();
+    this._fxObjs = new Map();
+    this._id = 1;
+    this.pxWorld = 0.01;
+    this.ray = new THREE.Raycaster();
     this.target = new THREE.Vector3(0, 0.5, 0);
     this.half = { y: 0.5, r: 0.7 };
     this.t = 0;
@@ -290,6 +420,7 @@ export class Engine {
     this.pointsMat = new THREE.PointsMaterial({ size: 1, sizeAttenuation: false, color: 0xffffff });
     this.points = new THREE.Points(this.pointsGeo, this.pointsMat);
     this.points.frustumCulled = false;
+    this.points.layers.set(2);
     this.points.visible = false;
     this.scene.add(this.points);
     this.motes = [];
@@ -308,6 +439,8 @@ export class Engine {
       depthWrite: false,
       uniforms: {
         tAlbedo: { value: null }, tLight: { value: null }, tEmis: { value: null }, tDepth: { value: null },
+        tLocal: { value: null }, tFx: { value: null }, tBloom: { value: null },
+        uOrtho: { value: 0 }, uDay: { value: 1 }, uBloom: { value: 0 }, uBg: { value: v3() },
         uRes: { value: new THREE.Vector2() }, uNear: { value: 0.1 }, uFar: { value: 50 }, uMode: { value: 0 },
         uLightCol: { value: v3() }, uDarkCol: { value: v3() }, uShadowCol: { value: v3() },
         uGrade: { value: 0 }, uKeep: { value: 0 }, uShadowMix: { value: 0 },
@@ -336,6 +469,26 @@ export class Engine {
       depthWrite: false,
       uniforms: { tMap: { value: null } },
     });
+    this.blurMat = new THREE.ShaderMaterial({
+      vertexShader: VERT,
+      fragmentShader: BLUR,
+      depthTest: false,
+      depthWrite: false,
+      uniforms: { tMap: { value: null }, uStep: { value: new THREE.Vector2() } },
+    });
+    this.waterMat = new THREE.ShaderMaterial({
+      vertexShader: VERT,
+      fragmentShader: WATER,
+      depthTest: false,
+      depthWrite: false,
+      uniforms: { uT: { value: 0 }, uCycles: { value: 1 } },
+    });
+    // the moving water pattern that Water lamps project
+    this.rtWater = new THREE.WebGLRenderTarget(256, 256, {
+      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, depthBuffer: false,
+    });
+    // uniforms every smoke and glass material shares
+    this.fxShared = { tDepth: { value: null }, uRes: { value: new THREE.Vector2() } };
 
     this._resize();
     this._buildMotes();
@@ -352,14 +505,22 @@ export class Engine {
     this.w = w;
     this.h = h;
     this.renderer.setSize(w, h, false);
-    this.camera.aspect = w / h;
-    for (const rt of [this.rtAlbedo, this.rtLight, this.rtEmis, this.rtComp, this.rtFinal]) rt?.dispose();
+    this.persp.aspect = w / h;
+    for (const rt of [this.rtAlbedo, this.rtLight, this.rtLocal, this.rtEmis, this.rtFx, this.rtBlurA, this.rtBlurB,
+      this.rtComp, this.rtFinal]) rt?.dispose();
     const opts = { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false };
     const hdr = { ...opts, type: THREE.HalfFloatType };
+    const soft = { ...hdr, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false };
     this.rtAlbedo = new THREE.WebGLRenderTarget(w, h, hdr);
     this.rtAlbedo.depthTexture = new THREE.DepthTexture(w, h, THREE.UnsignedIntType);
     this.rtLight = new THREE.WebGLRenderTarget(w, h, hdr);
+    this.rtLocal = new THREE.WebGLRenderTarget(w, h, hdr);
     this.rtEmis = new THREE.WebGLRenderTarget(w, h, hdr);
+    this.rtFx = new THREE.WebGLRenderTarget(w, h, { ...hdr, depthBuffer: false });
+    this.rtBlurA = new THREE.WebGLRenderTarget(w, h, soft);
+    this.rtBlurB = new THREE.WebGLRenderTarget(w, h, soft);
+    this.fxShared.uRes.value.set(w, h);
+    this.localCleared = false;
     this.rtComp = new THREE.WebGLRenderTarget(w, h, { ...opts, depthBuffer: false });
     this.rtFinal = new THREE.WebGLRenderTarget(w, h, { ...opts, depthBuffer: false });
     this.compMat.uniforms.uRes.value.set(w, h);
@@ -408,36 +569,79 @@ export class Engine {
     if (mesh.isSkinnedMesh) mesh.frustumCulled = false;
   }
 
+  // Clear glass has no place in the colour and light passes: it is drawn over them.
+  _isGlass(mesh) {
+    const m = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    if (!m || mesh.isSkinnedMesh || m.alphaTest > 0) return false;
+    if (m.transmission > 0) return true;
+    return !!m.transparent && !m.map && m.opacity < 0.98;
+  }
+
+  _adoptGlass(mesh) {
+    const m = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    const c = (m.color ? m.color.clone() : new THREE.Color(1, 1, 1)).convertLinearToSRGB();
+    mesh.material = new THREE.ShaderMaterial({
+      vertexShader: FX_VERT, fragmentShader: FX_FRAG, transparent: true, depthTest: false, depthWrite: false,
+      uniforms: {
+        ...this.fxShared, uColor: { value: new THREE.Vector3(c.r, c.g, c.b) },
+        uOpacity: { value: m.transmission > 0 ? 0.14 : Math.min(m.opacity, 0.6) },
+      },
+    });
+    mesh.layers.set(1);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+  }
+
   setModel(root, animations = []) {
     for (const mesh of this.meshes) {
       for (const s of mesh.userData.pd.sets) { s.albedo.dispose(); s.light.dispose(); s.emis.dispose(); }
       mesh.geometry?.dispose?.();
     }
+    for (const mesh of this.glass) { mesh.material.dispose(); mesh.geometry?.dispose?.(); }
     this.holder.clear();
     this.meshes = [];
+    this.glass = [];
     this.mixer = null;
-    this.clip = null;
+    this.clips = [];
+    this.actions = [];
+    this.lights = [];
+    this.fx = [];
+    const found = [];
     let triangles = 0;
     root.traverse((o) => {
       if (o.isMesh) {
-        this._adopt(o);
-        this.meshes.push(o);
         const g = o.geometry;
         triangles += g.index ? g.index.count / 3 : (g.attributes.position?.count || 0) / 3;
+        if (this._isGlass(o)) { this._adoptGlass(o); this.glass.push(o); return; }
+        this._adopt(o);
+        this.meshes.push(o);
       } else if (o.isLine || o.isPoints || o.isLight || o.isCamera) {
+        if (o.isPointLight || o.isSpotLight) found.push(o);
         o.visible = false;
       }
     });
-    this.stats = { triangles: Math.round(triangles), meshes: this.meshes.length };
+    this.stats = { triangles: Math.round(triangles), meshes: this.meshes.length + this.glass.length };
 
     this.holder.add(root);
     this.holder.position.set(0, 0, 0);
     this.holder.scale.setScalar(1);
     if (animations.length) {
       this.mixer = new THREE.AnimationMixer(root);
-      this.clip = animations.reduce((a, b) => (b.duration > a.duration ? b : a));
-      this.mixer.clipAction(this.clip).play();
-      this.mixer.setTime(0);
+      this.clips = animations;
+      this.actions = animations.map((c) => this.mixer.clipAction(c));
+      // clips that move the same parts are alternatives (idle, walk, run): play the longest one.
+      // Clips that move different parts belong together: play them all.
+      const seen = new Set();
+      let shared = false;
+      for (const c of animations) {
+        const nodes = new Set(c.tracks.map((tr) => tr.name.split('.')[0]));
+        for (const n of nodes) { if (seen.has(n)) shared = true; seen.add(n); }
+      }
+      let longest = 0;
+      animations.forEach((c, i) => { if (c.duration > animations[longest].duration) longest = i; });
+      this.params.clip = shared ? animations[longest].name || `Clip ${longest + 1}` : 'All';
+    } else {
+      this.params.clip = 'All';
     }
     this.holder.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(root, triangles < 1500000);
@@ -452,16 +656,202 @@ export class Engine {
     const br = Math.min(this.half.r * 0.86 + 0.08, 1.5);
     this.base.scale.set(br, 1, br);
     this.base.position.set(0, -0.06, 0);
+    // lamps the model brought with it
+    this.holder.updateMatrixWorld(true);
+    for (const l of found.slice(0, MAX_LAMPS)) {
+      const at = l.getWorldPosition(new THREE.Vector3());
+      this.lights.push({
+        ...LAMP, id: this._id++, color: '#' + l.color.getHexString(), lift: 0,
+        at: at.toArray(), n: [0, 1, 0],
+      });
+    }
     this._fit();
     this._buildMotes();
     this.paletteDirty = true;
   }
 
+  clipNames() { return this.clips.map((c, i) => c.name || `Clip ${i + 1}`); }
+
   _fit() {
     const tan = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
     const el = THREE.MathUtils.degToRad(this.params.camEl);
+    const aspect = this.w / this.h;
     const vert = this.half.y * Math.cos(el) + this.half.r * Math.sin(el);
-    this.fitDist = Math.max(vert / tan, this.half.r / (tan * this.camera.aspect)) * 1.16 + this.half.r;
+    this.fitDist = Math.max(vert / tan, this.half.r / (tan * aspect)) * 1.16 + this.half.r;
+    this.fitHalf = Math.max(vert, this.half.r / aspect) * 1.12;
+  }
+
+  // ------------------------------------------------------------- lamps, smoke
+  addLamp(hit, values = {}) {
+    if (this.lights.length >= MAX_LAMPS) return null;
+    const item = { ...LAMP, ...values, id: this._id++, at: hit.at, n: hit.n };
+    this.lights.push(item);
+    this.paletteDirty = true;
+    return item;
+  }
+
+  addSmoke(hit, values = {}) {
+    const item = { ...SMOKE, ...values, id: this._id++, at: hit.at, n: hit.n };
+    this.fx.push(item);
+    this.paletteDirty = true;
+    return item;
+  }
+
+  remove(item) {
+    this.lights = this.lights.filter((l) => l !== item);
+    this.fx = this.fx.filter((f) => f !== item);
+    this.paletteDirty = true;
+  }
+
+  place(item) {
+    return new THREE.Vector3().fromArray(item.at).addScaledVector(new THREE.Vector3().fromArray(item.n), item.lift);
+  }
+
+  // What is under a point of the picture. x, y run -1..1, y up.
+  pick(x, y) {
+    this.camera.updateMatrixWorld();
+    this.ray.setFromCamera(new THREE.Vector2(x, y), this.camera);
+    const list = this.base.visible ? [...this.meshes, this.base] : this.meshes;
+    const hit = this.ray.intersectObjects(list, false).find((h) => h.face);
+    if (!hit) return null;
+    const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+    if (n.dot(this.ray.ray.direction) > 0) n.negate();
+    return { at: hit.point.toArray(), n: n.toArray() };
+  }
+
+  // Where a lamp or smoke source is pinned to the scene, in the picture: 0..1 from the top left.
+  // It is the clicked point, not the lifted one, so a marker stays under the pointer while dragged.
+  project(item) {
+    const v = new THREE.Vector3().fromArray(item.at).project(this.camera);
+    return { x: v.x * 0.5 + 0.5, y: 0.5 - v.y * 0.5, inside: Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1 };
+  }
+
+  getSetup() {
+    const strip = ({ id, ...rest }) => rest;
+    return { params: { ...this.params }, lights: this.lights.map(strip), fx: this.fx.map(strip) };
+  }
+
+  setSetup(setup) {
+    const keepClip = this.params.clip;
+    this.setAll({ ...this.params, ...(setup.params || {}) });
+    if (this.params.clip !== 'All' && !this.clipNames().includes(this.params.clip)) this.params.clip = keepClip;
+    this.lights = (setup.lights || []).slice(0, MAX_LAMPS).map((l) => ({ ...LAMP, ...l, id: this._id++ }));
+    this.fx = (setup.fx || []).map((f) => ({ ...SMOKE, ...f, id: this._id++ }));
+    this.paletteDirty = true;
+  }
+
+  _syncLamps(t) {
+    const live = new Set();
+    for (const item of this.lights) {
+      live.add(item.id);
+      let o = this._lampObjs.get(item.id);
+      const water = item.kind === 'Water';
+      if (o && o.isSpotLight !== water) { this._dropLamp(item.id); o = null; }
+      if (!o) {
+        o = water ? new THREE.SpotLight(0xffffff, 1, 1, 0.9, 0.7, 2) : new THREE.PointLight(0xffffff, 1, 1, 2);
+        o.shadow.mapSize.set(water ? 1024 : 512, water ? 1024 : 512);
+        o.shadow.camera.near = 0.02;
+        o.shadow.bias = water ? -0.0006 : -0.003;
+        o.shadow.normalBias = 0.02;
+        if (water) { o.map = this.rtWater.texture; this.scene.add(o.target); }
+        o.visible = false;
+        this.scene.add(o);
+        this._lampObjs.set(item.id, o);
+      }
+      const at = new THREE.Vector3().fromArray(item.at);
+      const lift = water ? Math.max(item.lift, 0.05) : item.lift;
+      o.position.copy(at).addScaledVector(new THREE.Vector3().fromArray(item.n), lift);
+      o.color.set(item.color);
+      o.distance = item.range;
+      // a light that follows the inverse-square law, scaled so "power" reads the same at any reach
+      const flick = item.flicker
+        ? 1 + item.flicker * (0.3 * Math.sin(2 * Math.PI * (7 * t + item.id * 0.37))
+          + 0.2 * Math.sin(2 * Math.PI * (13 * t + item.id * 0.11)) + 0.12 * Math.sin(2 * Math.PI * (29 * t)))
+        : 1;
+      const d = water ? lift : 0.3 * item.range;
+      o.intensity = Math.max(0, item.power * flick) * Math.PI * d * d * (water ? 1.6 : 1);
+      // a water lamp always casts shadows: three.js only projects its pattern when it does
+      o.castShadow = water || !!item.shadow;
+      if (water) o.target.position.copy(at);
+    }
+    for (const id of [...this._lampObjs.keys()]) if (!live.has(id)) this._dropLamp(id);
+  }
+
+  _dropLamp(id) {
+    const o = this._lampObjs.get(id);
+    if (!o) return;
+    this.scene.remove(o);
+    if (o.target) this.scene.remove(o.target);
+    o.shadow?.map?.dispose?.();
+    o.dispose?.();
+    this._lampObjs.delete(id);
+  }
+
+  _syncSmoke(t) {
+    const live = new Set();
+    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+    const cyc = Math.max(1, Math.round(this.params.seconds / 4));
+    const TAU = Math.PI * 2;
+    for (const item of this.fx) {
+      live.add(item.id);
+      let o = this._fxObjs.get(item.id);
+      if (!o) {
+        const geo = new THREE.BufferGeometry();
+        const n = STRANDS * SEG * 2;
+        geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+        geo.setAttribute('aAlpha', new THREE.BufferAttribute(new Float32Array(n), 1));
+        const index = [];
+        for (let j = 0; j < STRANDS; j++) {
+          for (let i = 0; i < SEG - 1; i++) {
+            const a = (j * SEG + i) * 2;
+            index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+          }
+        }
+        geo.setIndex(index);
+        o = new THREE.Mesh(geo, new THREE.ShaderMaterial({
+          vertexShader: FX_VERT, fragmentShader: FX_FRAG, defines: { USE_AALPHA: 1 },
+          transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+          uniforms: { ...this.fxShared, uColor: { value: new THREE.Vector3() }, uOpacity: { value: 1 } },
+        }));
+        o.frustumCulled = false;
+        o.layers.set(1);
+        this.scene.add(o);
+        this._fxObjs.set(item.id, o);
+      }
+      o.material.uniforms.uColor.value.copy(hex3(item.color));
+      const origin = this.place(item);
+      const pos = o.geometry.attributes.position;
+      const alpha = o.geometry.attributes.aAlpha;
+      const strands = Math.round(item.strands);
+      for (let j = 0; j < STRANDS; j++) {
+        const ph = j * 2.399 + item.id;
+        for (let i = 0; i < SEG; i++) {
+          const s = i / (SEG - 1);
+          const k = (j * SEG + i) * 2;
+          const amp = item.spread * (0.12 + s);
+          const x = amp * (Math.sin(TAU * (1.2 * s - cyc * t) + ph) + 0.5 * Math.sin(TAU * (2.7 * s - 2 * cyc * t) + ph * 1.7));
+          const z = amp * (Math.sin(TAU * (1.0 * s - cyc * t) + ph + 1.9) + 0.5 * Math.sin(TAU * (3.1 * s - 2 * cyc * t) + ph * 2.3));
+          const half = this.pxWorld * (0.75 + 1.5 * s);
+          const px = origin.x + x, py = origin.y + s * item.height, pz = origin.z + z;
+          pos.setXYZ(k, px - right.x * half, py - right.y * half, pz - right.z * half);
+          pos.setXYZ(k + 1, px + right.x * half, py + right.y * half, pz + right.z * half);
+          const fade = Math.min(s / 0.1, 1) * Math.pow(1 - s, 1.2);
+          const a = j < strands ? item.amount * fade * (0.7 + 0.3 * Math.sin(TAU * (2 * s - cyc * t) + ph)) : 0;
+          alpha.setX(k, a);
+          alpha.setX(k + 1, a);
+        }
+      }
+      pos.needsUpdate = true;
+      alpha.needsUpdate = true;
+    }
+    for (const id of [...this._fxObjs.keys()]) {
+      if (live.has(id)) continue;
+      const o = this._fxObjs.get(id);
+      this.scene.remove(o);
+      o.geometry.dispose();
+      o.material.dispose();
+      this._fxObjs.delete(id);
+    }
   }
 
   _buildMotes() {
@@ -501,40 +891,78 @@ export class Engine {
     t = ((t % 1) + 1) % 1;
     this.t = t;
     if (this.mixer) {
-      const d = Math.max(this.clip.duration, 0.01);
-      const cycles = Math.max(1, Math.round(p.seconds / d));
-      this.mixer.setTime(t * cycles * d * 0.99999);
+      // every clip runs a whole number of times, so the loop closes on itself
+      const names = this.clipNames();
+      this.actions.forEach((action, i) => {
+        const on = p.clip === 'All' || p.clip === names[i];
+        if (on !== action.isRunning()) { if (on) action.play(); else action.stop(); }
+        if (!on) return;
+        const d = Math.max(this.clips[i].duration, 0.01);
+        const cycles = Math.max(1, Math.round((p.seconds * p.animSpeed) / d));
+        action.time = ((t * cycles) % 1) * d * 0.99999;
+      });
+      this.mixer.update(0);
     }
 
-    // particles rise and twinkle, all periodic in t
+    // particles rise, fall or hang in the air, and twinkle: all periodic in t
     const pos = this.pointsGeo.attributes.position;
     const n = Math.min(Math.round(p.particles), this.motes.length);
     const top = this.half.y * 2 + 0.25;
     for (let i = 0; i < this.motes.length; i++) {
       const m = this.motes[i];
       const u = (m.ph + m.k * t) % 1;
-      const on = i < n && ((m.tw + m.twk * t) % 1) < 0.72;
-      if (on) pos.setXYZ(i, m.x + 0.04 * Math.sin(m.wob + 4 * Math.PI * t), 0.02 + u * top, m.z);
-      else pos.setXYZ(i, 0, -999, 0);
+      const sway = Math.sin(m.wob + 4 * Math.PI * t);
+      if (i >= n) { pos.setXYZ(i, 0, -999, 0); continue; }
+      if (p.particleMove === 'Fall') {
+        pos.setXYZ(i, m.x + 0.06 * sway + 0.35 * u, 0.02 + (1 - u) * top, m.z + 0.03 * sway);
+      } else if (p.particleMove === 'Float') {
+        const on = ((m.tw + m.twk * t) % 1) < 0.72;
+        if (on) pos.setXYZ(i, m.x + 0.05 * sway, 0.05 + m.ph * top + 0.04 * Math.cos(m.wob + 2 * Math.PI * t), m.z);
+        else pos.setXYZ(i, 0, -999, 0);
+      } else {
+        const on = ((m.tw + m.twk * t) % 1) < 0.72;
+        if (on) pos.setXYZ(i, m.x + 0.04 * sway, 0.02 + u * top, m.z);
+        else pos.setXYZ(i, 0, -999, 0);
+      }
     }
     pos.needsUpdate = true;
 
-    // camera: turns around the model, with an eased push-in at mid loop
+    // camera: stands still or turns around the model, with an eased push-in at mid loop
     let k = 0.5 - 0.5 * Math.cos(2 * Math.PI * t);
     k = k * k * (3 - 2 * k);
     const az = THREE.MathUtils.degToRad(p.startAngle + 360 * Math.round(p.turns) * t);
     const el = THREE.MathUtils.degToRad(p.camEl);
-    const dist = this.fitDist / (p.zoom * (1 + p.push * k));
-    this.camera.position.set(
-      this.target.x + dist * Math.sin(az) * Math.cos(el),
-      this.target.y + dist * Math.sin(el),
-      this.target.z + dist * Math.cos(az) * Math.cos(el)
+    const zoom = p.zoom * (1 + p.push * k);
+    const iso = p.lens === 'Isometric';
+    const cam = iso ? this.ortho : this.persp;
+    this.camera = cam;
+    const dist = iso ? 8 : this.fitDist / zoom;
+    // the frame slides sideways and up along the picture plane
+    const right = new THREE.Vector3(Math.cos(az), 0, -Math.sin(az));
+    const up = new THREE.Vector3(-Math.sin(az) * Math.sin(el), Math.cos(el), -Math.cos(az) * Math.sin(el));
+    const look = this.target.clone().addScaledVector(right, p.panX).addScaledVector(up, p.panY);
+    cam.position.set(
+      look.x + dist * Math.sin(az) * Math.cos(el),
+      look.y + dist * Math.sin(el),
+      look.z + dist * Math.cos(az) * Math.cos(el)
     );
-    this.camera.near = Math.max(0.05, dist - 4);
-    this.camera.far = dist + 4;
-    this.camera.lookAt(this.target);
-    this.camera.updateProjectionMatrix();
-    this.camera.updateMatrixWorld();
+    cam.near = Math.max(0.05, dist - 4);
+    cam.far = dist + 4;
+    if (iso) {
+      const hh = this.fitHalf / zoom;
+      cam.top = hh;
+      cam.bottom = -hh;
+      cam.right = hh * (this.w / this.h);
+      cam.left = -cam.right;
+      this.pxWorld = (2 * hh) / this.h;
+    } else {
+      this.pxWorld = (2 * dist * Math.tan(THREE.MathUtils.degToRad(FOV / 2))) / this.h;
+    }
+    cam.lookAt(look);
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+    this._syncLamps(t);
+    this._syncSmoke(t);
 
     const la = THREE.MathUtils.degToRad(p.lightAz);
     const le = THREE.MathUtils.degToRad(p.lightEl);
@@ -553,6 +981,13 @@ export class Engine {
     c.tDepth.value = this.rtAlbedo.depthTexture;
     c.tLight.value = this.rtLight.texture;
     c.tEmis.value = this.rtEmis.texture;
+    c.tLocal.value = this.rtLocal.texture;
+    c.tFx.value = this.rtFx.texture;
+    c.tBloom.value = this.rtBlurA.texture;
+    c.uOrtho.value = this.camera.isOrthographicCamera ? 1 : 0;
+    c.uDay.value = p.daylight;
+    c.uBloom.value = p.bloom * 1.6;
+    c.uBg.value.copy(hex3(p.bg));
     c.uNear.value = this.camera.near;
     c.uFar.value = this.camera.far;
     c.uLightCol.value.copy(hex3(p.lightCol));
@@ -603,16 +1038,69 @@ export class Engine {
     this.renderer.render(this.quadScene, this.quadCam);
   }
 
+  // The daylight rig and the lamps never shine in the same pass.
+  _rig(lamps) {
+    this.key.visible = this.sky.visible = this.back.visible = !lamps;
+    for (const o of this._lampObjs.values()) o.visible = lamps;
+  }
+
   _draw(mode) {
     const r = this.renderer;
+    const p = this.params;
     this.points.visible = false;
+    this._rig(false);
     this._pass('albedo', this.rtAlbedo);
     r.shadowMap.needsUpdate = true;
     this._pass('light', this.rtLight);
-    this.points.visible = this.params.particles > 0;
-    this.pointsMat.color.set(this.params.particleCol);
-    this._pass('emis', this.rtEmis);
-    this.points.visible = false;
+    if (mode === 0) {
+      // lamps: white surfaces under the coloured lights
+      if (this._lampObjs.size) {
+        this.waterMat.uniforms.uT.value = this.t;
+        this.waterMat.uniforms.uCycles.value = Math.max(1, Math.round(p.seconds / 5));
+        this._quad(this.waterMat, this.rtWater);
+        this._rig(true);
+        r.shadowMap.needsUpdate = true;
+        this._pass('light', this.rtLocal);
+        this._rig(false);
+        this.localCleared = false;
+      } else if (!this.localCleared) {
+        r.setRenderTarget(this.rtLocal);
+        r.clear();
+        this.localCleared = true;
+      }
+      this._pass('emis', this.rtEmis);
+      // smoke and glass, tested against the scene's depth
+      this.fxShared.tDepth.value = this.rtAlbedo.depthTexture;
+      this.camera.layers.set(1);
+      r.setRenderTarget(this.rtFx);
+      r.clear();
+      r.render(this.scene, this.camera);
+      this.camera.layers.set(0);
+      // the glow around bright things
+      const b = this.blurMat.uniforms;
+      const blur = (from, to, x, y) => {
+        b.tMap.value = from.texture;
+        b.uStep.value.set(x / this.w, y / this.h);
+        this._quad(this.blurMat, to);
+      };
+      blur(this.rtEmis, this.rtBlurB, 1, 0);
+      blur(this.rtBlurB, this.rtBlurA, 0, 1);
+      blur(this.rtBlurA, this.rtBlurB, 2.5, 0);
+      blur(this.rtBlurB, this.rtBlurA, 0, 2.5);
+      // particles go in after the glow is taken, so each stays one crisp dot
+      if (p.particles > 0) {
+        this.pointsMat.color.set(p.particleCol);
+        this.pointsMat.size = Math.round(p.particleSize);
+        this.points.visible = true;
+        this.camera.layers.set(2);
+        r.autoClear = false;
+        r.setRenderTarget(this.rtEmis);
+        r.render(this.scene, this.camera);
+        r.autoClear = true;
+        this.camera.layers.set(0);
+        this.points.visible = false;
+      }
+    }
     this._uniforms();
     this.compMat.uniforms.uMode.value = mode;
     this._quad(this.compMat, this.rtComp);

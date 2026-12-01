@@ -1,5 +1,5 @@
 // The editor: panel controls, playback, file loading and export around the engine.
-import { Engine, DEFAULTS } from './engine.js';
+import { Engine, DEFAULTS, MAX_LAMPS } from './engine.js';
 import { loadModel, filesFromList } from './loaders.js';
 import { GifWriter } from './gif.js';
 import { pickAvc, encodeMp4 } from './mp4.js';
@@ -14,11 +14,16 @@ engine.autoLearn = false;
 const state = {
   loaded: false, playing: true, busy: false, t: 0, last: 0, changed: 0,
   name: 'diorama', preset: 'Amber dusk', scale: 4, fps: 30,
+  placing: null,   // waits for a click on the scene: { done(hit) }
+  selected: null,  // the lamp or smoke source whose controls are open
+  moving: null,    // the one being dragged by its marker
+  saveKey: '',
+  tab: 'Look',
 };
 
 // ------------------------------------------------------------------ panel
 const SECTIONS = [
-  { title: 'Look', open: true, rows: [
+  { tab: 'Look', title: 'Picture', rows: [
     { type: 'preset' },
     { type: 'range', key: 'height', label: 'Resolution', min: 90, max: 360, step: 2,
       text: () => `${engine.width} × ${engine.height}` },
@@ -26,7 +31,7 @@ const SECTIONS = [
     { type: 'range', key: 'colors', label: 'Colours', min: 4, max: 48, step: 1 },
     { type: 'range', key: 'dither', label: 'Dither', min: 0, max: 1, step: 0.01 },
   ] },
-  { title: 'Colour', rows: [
+  { tab: 'Look', title: 'Colour', rows: [
     { type: 'range', key: 'grade', label: 'Tint', min: 0, max: 1, step: 0.01 },
     { type: 'color', key: 'lightCol', label: 'Light tone' },
     { type: 'color', key: 'darkCol', label: 'Dark tone' },
@@ -34,10 +39,11 @@ const SECTIONS = [
     { type: 'range', key: 'shadowMix', label: 'Shadow tint', min: 0, max: 1, step: 0.01 },
     { type: 'range', key: 'keep', label: 'Keep accents', min: 0, max: 1, step: 0.01 },
   ] },
-  { title: 'Light', rows: [
+  { tab: 'Light', title: 'Daylight', rows: [
     { type: 'range', key: 'lightAz', label: 'Direction', min: -180, max: 180, step: 1, unit: '°' },
     { type: 'range', key: 'lightEl', label: 'Height', min: 5, max: 85, step: 1, unit: '°' },
-    { type: 'range', key: 'exposure', label: 'Amount', min: 0.4, max: 2, step: 0.01 },
+    { type: 'range', key: 'daylight', label: 'Daylight', min: 0, max: 1.5, step: 0.01 },
+    { type: 'range', key: 'exposure', label: 'Sun', min: 0, max: 2, step: 0.01 },
     { type: 'range', key: 'bands', label: 'Steps', min: 2, max: 6, step: 1 },
     { type: 'range', key: 'soft', label: 'Soft steps', min: 0, max: 1, step: 0.01 },
     { type: 'range', key: 'fill', label: 'Sky fill', min: 0, max: 1, step: 0.01 },
@@ -46,14 +52,26 @@ const SECTIONS = [
     { type: 'range', key: 'edges', label: 'Edge light', min: 0, max: 1, step: 0.01 },
     { type: 'range', key: 'outline', label: 'Outline', min: 0, max: 1, step: 0.01 },
   ] },
-  { title: 'Stage', rows: [
+  { tab: 'Light', title: 'Stage', rows: [
     { type: 'color', key: 'bg', label: 'Background' },
-    { type: 'range', key: 'glow', label: 'Glow', min: 0, max: 1, step: 0.01 },
-    { type: 'range', key: 'particles', label: 'Particles', min: 0, max: 160, step: 1 },
-    { type: 'color', key: 'particleCol', label: 'Particle colour' },
+    { type: 'range', key: 'glow', label: 'Ground glow', min: 0, max: 1, step: 0.01 },
+    { type: 'range', key: 'bloom', label: 'Bloom', min: 0, max: 1, step: 0.01 },
     { type: 'check', key: 'base', label: 'Round base' },
   ] },
-  { title: 'Camera', rows: [
+  { tab: 'Scene', items: 'lamps' },
+  { tab: 'Scene', items: 'smoke' },
+  { tab: 'Scene', title: 'Air', rows: [
+    { type: 'range', key: 'particles', label: 'Particles', min: 0, max: 160, step: 1 },
+    { type: 'color', key: 'particleCol', label: 'Colour' },
+    { type: 'select', key: 'particleMove', label: 'Motion', options: ['Rise', 'Fall', 'Float'] },
+    { type: 'range', key: 'particleSize', label: 'Size', min: 1, max: 3, step: 1, unit: ' px' },
+  ] },
+  { tab: 'Camera', title: 'Motion', show: () => engine.clips.length > 0, rows: [
+    { type: 'select', key: 'clip', label: 'Clip', options: () => ['All', ...engine.clipNames()] },
+    { type: 'range', key: 'animSpeed', label: 'Speed', min: 0.25, max: 3, step: 0.05 },
+  ] },
+  { tab: 'Camera', title: 'Camera', rows: [
+    { type: 'select', key: 'lens', label: 'Lens', options: ['Perspective', 'Isometric'] },
     { type: 'range', key: 'camEl', label: 'Height', min: 0, max: 70, step: 1, unit: '°' },
     { type: 'range', key: 'zoom', label: 'Zoom', min: 0.5, max: 3, step: 0.01 },
     { type: 'range', key: 'startAngle', label: 'Start angle', min: -180, max: 180, step: 1, unit: '°' },
@@ -63,6 +81,38 @@ const SECTIONS = [
   ] },
 ];
 
+// Things placed on the scene by a click. Each kind gets a panel section with one block per item.
+const ITEMS = {
+  lamps: {
+    title: 'Lamps', add: 'Add lamp', hint: 'Click the scene where the lamp goes.',
+    list: () => engine.lights, max: MAX_LAMPS,
+    make: (hit) => engine.addLamp(hit),
+    fields: [
+      { type: 'select', key: 'kind', label: 'Kind', options: ['Lamp', 'Water'] },
+      { type: 'color', key: 'color', label: 'Colour' },
+      { type: 'range', key: 'power', label: 'Power', min: 0, max: 4, step: 0.01 },
+      { type: 'range', key: 'range', label: 'Reach', min: 0.2, max: 4, step: 0.01 },
+      { type: 'range', key: 'lift', label: 'Lift', min: 0, max: 1.5, step: 0.01 },
+      { type: 'range', key: 'flicker', label: 'Flicker', min: 0, max: 1, step: 0.01, when: (it) => it.kind === 'Lamp' },
+      { type: 'check', key: 'shadow', label: 'Shadows', when: (it) => it.kind === 'Lamp' },
+    ],
+  },
+  smoke: {
+    title: 'Smoke', add: 'Add smoke', hint: 'Click the scene where the smoke starts.',
+    list: () => engine.fx, max: 8,
+    make: (hit) => engine.addSmoke(hit),
+    fields: [
+      { type: 'color', key: 'color', label: 'Colour' },
+      { type: 'range', key: 'amount', label: 'Amount', min: 0, max: 1, step: 0.01 },
+      { type: 'range', key: 'height', label: 'Height', min: 0.05, max: 2, step: 0.01 },
+      { type: 'range', key: 'spread', label: 'Curl', min: 0, max: 0.3, step: 0.005 },
+      { type: 'range', key: 'strands', label: 'Strands', min: 1, max: 3, step: 1 },
+      { type: 'range', key: 'lift', label: 'Lift', min: 0, max: 1, step: 0.01 },
+    ],
+  },
+};
+const itemSections = {};   // kind -> { details, render, list }
+
 const sync = [];   // functions that copy engine params back into the controls
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
@@ -71,11 +121,119 @@ const el = (tag, cls, text) => {
   return n;
 };
 
+function touched() {
+  state.changed = performance.now();
+  clearTimeout(touched.timer);
+  touched.timer = setTimeout(save, 400);
+}
+
 function change(key, value) {
   engine.set(key, value);
-  state.changed = performance.now();
+  touched();
   if (key === 'height' || key === 'aspect') fitCanvas();
 }
+
+// The setup of each model is remembered in this browser, under the model's name and size.
+function save() {
+  if (!state.loaded || !state.saveKey) return;
+  try {
+    localStorage.setItem(state.saveKey, JSON.stringify({ preset: state.preset, ...engine.getSetup() }));
+  } catch { /* storage may be off or full: the editor works without it */ }
+}
+
+function restore() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(state.saveKey) || 'null');
+    if (!saved) return false;
+    engine.setSetup(saved);
+    state.preset = saved.preset || 'Custom';
+    return true;
+  } catch { return false; }
+}
+
+// One control for a field of a placed item (a lamp or a smoke source).
+function buildField(item, f) {
+  const wrap = el('div', 'row');
+  const edit = (v) => { item[f.key] = v; engine.paletteDirty = true; touched(); };
+  if (f.type === 'range') {
+    const top = el('div', 'top');
+    const text = (v) => (f.step < 1 ? Number(v).toFixed(2) : String(v));
+    const val = el('span', 'val', text(item[f.key]));
+    top.append(el('label', null, f.label), val);
+    const input = el('input');
+    Object.assign(input, { type: 'range', min: f.min, max: f.max, step: f.step });
+    input.value = item[f.key];
+    input.addEventListener('input', () => { edit(Number(input.value)); val.textContent = text(input.value); });
+    wrap.append(top, input);
+    return wrap;
+  }
+  wrap.classList.add('inline');
+  wrap.append(el('label', null, f.label));
+  let input;
+  if (f.type === 'select') {
+    input = el('select');
+    for (const o of f.options) input.append(new Option(o, o));
+    input.value = item[f.key];
+    input.addEventListener('change', () => {
+      edit(input.value);
+      // a water lamp throws its pattern from a distance: right on the surface it is a dot
+      if (item.kind === 'Water' && item.lift < 0.3) item.lift = 0.4;
+      renderItems();
+    });
+  } else if (f.type === 'color') {
+    input = el('input');
+    input.type = 'color';
+    input.value = item[f.key];
+    input.addEventListener('input', () => edit(input.value));
+  } else {
+    input = el('input');
+    input.type = 'checkbox';
+    input.checked = !!item[f.key];
+    input.addEventListener('change', () => edit(input.checked));
+  }
+  wrap.append(input);
+  return wrap;
+}
+
+function buildItems(kind) {
+  const def = ITEMS[kind];
+  const d = el('section', 'card');
+  d.append(el('h2', null, def.title));
+  const g = el('div', 'group');
+  d.append(g);
+  const render = () => {
+    g.replaceChildren();
+    const list = def.list();
+    list.forEach((item, i) => {
+      const block = el('div', 'item');
+      const head = el('button', 'itemhead');
+      const dot = el('span', 'dot');
+      dot.style.background = item.color;
+      head.append(dot, el('span', null, `${item.kind} ${i + 1}`));
+      head.setAttribute('aria-expanded', String(state.selected === item));
+      head.addEventListener('click', () => { state.selected = state.selected === item ? null : item; renderItems(); });
+      block.append(head);
+      if (state.selected === item) {
+        for (const f of def.fields) if (!f.when || f.when(item)) block.append(buildField(item, f));
+        const rm = el('button', null, 'Remove');
+        rm.addEventListener('click', () => { engine.remove(item); state.selected = null; touched(); renderItems(); });
+        block.append(rm);
+      }
+      g.append(block);
+    });
+    const add = el('button', null, def.add);
+    add.disabled = !state.loaded || list.length >= def.max;
+    add.addEventListener('click', () => {
+      startPlacing(def.hint, (hit) => { state.selected = def.make(hit); touched(); renderItems(); });
+    });
+    g.append(add);
+  };
+  itemSections[kind] = { render, list: def.list };
+  render();
+  return d;
+}
+
+function renderItems() { for (const s of Object.values(itemSections)) s.render(); }
 
 function buildRow(row) {
   const wrap = el('div', 'row');
@@ -111,9 +269,15 @@ function buildRow(row) {
   let input;
   if (row.type === 'select') {
     input = el('select');
-    for (const o of row.options) input.append(new Option(o, o));
+    const fill = () => {
+      const options = typeof row.options === 'function' ? row.options() : row.options;
+      if (input.options.length !== options.length || options.some((o, i) => input.options[i].value !== o)) {
+        input.replaceChildren(...options.map((o) => new Option(o, o)));
+      }
+    };
+    fill();
     input.addEventListener('change', () => { change(row.key, input.value); syncAll(); });
-    sync.push(() => { input.value = engine.params[row.key]; });
+    sync.push(() => { fill(); input.value = engine.params[row.key]; });
   } else if (row.type === 'color') {
     input = el('input');
     input.type = 'color';
@@ -129,21 +293,42 @@ function buildRow(row) {
   return wrap;
 }
 
+const TABS = ['Look', 'Light', 'Scene', 'Camera', 'Save'];
+const panes = {};
+
+function showTab(name) {
+  state.tab = name;
+  for (const t of TABS) {
+    panes[t].pane.hidden = t !== name;
+    panes[t].button.setAttribute('aria-selected', String(t === name));
+  }
+}
+
 function buildPanel() {
   const root = $('controls');
+  for (const name of TABS) {
+    const button = el('button', null, name);
+    button.setAttribute('role', 'tab');
+    button.addEventListener('click', () => showTab(name));
+    $('tabs').append(button);
+    const pane = el('div', 'pane');
+    pane.setAttribute('role', 'tabpanel');
+    root.append(pane);
+    panes[name] = { button, pane };
+  }
   for (const sec of SECTIONS) {
-    const d = el('details');
-    d.open = !!sec.open;
-    d.append(el('summary', null, sec.title));
+    if (sec.items) { panes[sec.tab].pane.append(buildItems(sec.items)); continue; }
+    const d = el('section', 'card');
+    if (sec.show) sync.push(() => { d.hidden = !sec.show(); });
+    d.append(el('h2', null, sec.title));
     const g = el('div', 'group');
     for (const row of sec.rows) g.append(buildRow(row));
     d.append(g);
-    root.append(d);
+    panes[sec.tab].pane.append(d);
   }
   // export
-  const d = el('details');
-  d.open = true;
-  d.append(el('summary', null, 'Export'));
+  const d = el('section', 'card');
+  d.append(el('h2', null, 'Export'));
   const g = el('div', 'group');
   const size = el('div', 'row inline');
   size.append(el('label', null, 'Size'));
@@ -176,7 +361,8 @@ function buildPanel() {
   status.id = 'status';
   g.append(size, fps, buttons, status);
   d.append(g);
-  root.append(d);
+  panes.Save.pane.append(d);
+  showTab('Look');
   syncAll();
 }
 
@@ -185,16 +371,18 @@ function syncAll() { for (const f of sync) f(); }
 function applyPreset(name) {
   state.preset = name;
   for (const [k, v] of Object.entries(PRESETS[name])) engine.set(k, v);
-  state.changed = performance.now();
+  touched();
   syncAll();
 }
 
 // ------------------------------------------------------------------ stage
 function fitCanvas() {
   const w = engine.width, h = engine.height;
-  const availW = stage.clientWidth - 32, availH = stage.clientHeight - 96;
+  const availW = stage.clientWidth - 28, availH = stage.clientHeight - 28;
   let k = Math.min(availW / w, availH / h);
-  k = k >= 1 ? Math.floor(k) : k;
+  // a whole number of screen pixels per picture pixel keeps every pixel the same size
+  const dpr = window.devicePixelRatio || 1;
+  if (k * dpr >= 1) k = Math.floor(k * dpr) / dpr;
   canvas.style.width = `${Math.round(w * k)}px`;
   canvas.style.height = `${Math.round(h * k)}px`;
 }
@@ -218,6 +406,7 @@ function tick(now) {
   }
   if (engine.paletteDirty && now - state.changed > 160) engine.learn();
   engine.render(state.t);
+  updateMarks();
   // the page around the picture takes the scene background, so there is no frame
   if (stage.dataset.bg !== engine.params.bg) {
     stage.dataset.bg = engine.params.bg;
@@ -226,20 +415,44 @@ function tick(now) {
 }
 
 // ------------------------------------------------------------------ files
+function adopt(model, setup = null) {
+  save();
+  engine.setModel(model.root, model.animations);
+  state.name = model.name.replace(/\.[^.]+$/, '');
+  state.saveKey = `pixel-diorama:${model.name}:${engine.stats.triangles}`;
+  state.selected = null;
+  state.loaded = true;
+  state.changed = 0;
+  state.credit = setup?.credit || '';
+  if (restore()) {
+    // the look saved for this model wins
+  } else if (setup) {
+    engine.setSetup(setup);
+    state.preset = setup.preset || 'Custom';
+  } else {
+    // a model that moves by itself is framed as a still scene; a still one turns in front of the camera
+    const moves = engine.clips.length > 0;
+    engine.setAll({
+      ...engine.params, turns: moves ? 0 : 1, push: moves ? 0 : 0.2,
+      lens: moves ? 'Isometric' : 'Perspective', panX: 0, panY: 0, zoom: 1,
+    });
+  }
+  canvas.hidden = false;
+  $('empty').hidden = true;
+  $('transport').hidden = false;
+  $('info').textContent = state.credit
+    || `${model.name} · ${engine.stats.triangles.toLocaleString('en-US')} triangles`;
+  $('goSave').disabled = false;
+  syncAll();
+  renderItems();
+  fitCanvas();
+}
+
 async function openFiles(files) {
   if (!files.length) return;
   toast('Loading the model…');
   try {
-    const model = await loadModel(files);
-    engine.setModel(model.root, model.animations);
-    state.name = model.name.replace(/\.[^.]+$/, '');
-    state.loaded = true;
-    state.changed = 0;
-    canvas.hidden = false;
-    $('empty').hidden = true;
-    $('transport').hidden = false;
-    $('info').textContent = `${model.name} · ${engine.stats.triangles.toLocaleString('en-US')} triangles`;
-    fitCanvas();
+    adopt(await loadModel(files));
     toast('');
   } catch (err) {
     console.error(err);
@@ -249,6 +462,46 @@ async function openFiles(files) {
 
 $('file').addEventListener('change', (e) => { openFiles(filesFromList(e.target.files)); e.target.value = ''; });
 $('choose').addEventListener('click', () => $('file').click());
+$('goSave').addEventListener('click', () => showTab('Save'));
+
+// The sample: a model that ships with the editor, with lamps and smoke already placed.
+const SAMPLE = { name: 'littlest-tokyo.glb', url: './samples/littlest-tokyo.glb', setup: './samples/littlest-tokyo.json' };
+async function openSample() {
+  toast('Loading the sample scene…');
+  try {
+    const [model, setup] = await Promise.all([
+      loadModel([{ name: SAMPLE.name, url: SAMPLE.url }]),
+      fetch(SAMPLE.setup).then((r) => r.json()),
+    ]);
+    adopt(model, setup);
+    toast('');
+  } catch (err) {
+    console.error(err);
+    toast(`Could not load the sample: ${err.message}`, 6000);
+  }
+}
+$('sample').addEventListener('click', openSample);
+
+// the live star count, asked for at most once an hour
+(function stars() {
+  const show = (n) => {
+    if (!(n >= 0)) return;
+    $('stars').textContent = n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
+    $('stars').hidden = false;
+  };
+  let seen = [];
+  try { seen = (localStorage.getItem('pixel-diorama.stars') || '').split('|'); } catch { /* no storage */ }
+  if (seen.length === 2 && Date.now() - Number(seen[1]) < 3600000) { show(Number(seen[0])); return; }
+  fetch('https://api.github.com/repos/winchxyz/pixel-diorama', { headers: { Accept: 'application/vnd.github+json' } })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) => {
+      if (j && typeof j.stargazers_count === 'number') {
+        show(j.stargazers_count);
+        try { localStorage.setItem('pixel-diorama.stars', `${j.stargazers_count}|${Date.now()}`); } catch { /* no storage */ }
+      } else if (seen.length === 2) show(Number(seen[0]));
+    })
+    .catch(() => { if (seen.length === 2) show(Number(seen[0])); });
+})();
 $('open').addEventListener('click', () => $('file').click());
 window.addEventListener('dragover', (e) => { e.preventDefault(); stage.classList.add('drag'); });
 window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) stage.classList.remove('drag'); });
@@ -266,15 +519,105 @@ $('play').addEventListener('click', () => {
 });
 $('scrub').addEventListener('input', (e) => { state.t = Number(e.target.value); });
 
-// drag the picture to turn and tilt the camera, scroll to zoom
+// ------------------------------------------------------------------ placing
+// a point of the page as picture coordinates: -1..1, y up
+const pictureXY = (e) => {
+  const r = canvas.getBoundingClientRect();
+  return [((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2];
+};
+
+function startPlacing(hint, done) {
+  state.placing = { done };
+  canvas.classList.add('placing');
+  toast(`${hint} Esc cancels.`);
+}
+
+function stopPlacing() {
+  state.placing = null;
+  canvas.classList.remove('placing');
+  toast('');
+}
+
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.placing) stopPlacing(); });
+
+// a small ring marks every lamp and smoke source while its section is open; drag it to move the thing
+const markEls = new Map();
+function makeMark(item) {
+  const m = el('button', 'mark-ring');
+  m.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    state.selected = item;
+    state.moving = item;
+    m.setPointerCapture(e.pointerId);
+    renderItems();
+  });
+  m.addEventListener('pointermove', (e) => {
+    if (state.moving !== item) return;
+    const hit = engine.pick(...pictureXY(e));
+    if (!hit) return;
+    item.at = hit.at;
+    item.n = hit.n;
+    engine.paletteDirty = true;
+    touched();
+  });
+  const end = () => { if (state.moving === item) state.moving = null; };
+  m.addEventListener('pointerup', end);
+  m.addEventListener('pointercancel', end);
+  $('marks').append(m);
+  return m;
+}
+
+function updateMarks() {
+  const r = canvas.getBoundingClientRect();
+  const s = stage.getBoundingClientRect();
+  const live = new Set();
+  for (const sec of Object.values(itemSections)) {
+    if (state.tab !== 'Scene') continue;
+    sec.list().forEach((item, i) => {
+      live.add(item.id);
+      if (!markEls.has(item.id)) markEls.set(item.id, makeMark(item));
+      const m = markEls.get(item.id);
+      const p = engine.project(item);
+      m.hidden = !p.inside;
+      m.style.left = `${r.left - s.left + p.x * r.width}px`;
+      m.style.top = `${r.top - s.top + p.y * r.height}px`;
+      m.style.setProperty('--c', item.color);
+      m.classList.toggle('on', state.selected === item);
+      m.setAttribute('aria-label', `${item.kind} ${i + 1}: drag to move`);
+    });
+  }
+  for (const [id, m] of markEls) if (!live.has(id)) { m.remove(); markEls.delete(id); }
+}
+
+// drag the picture to turn and tilt the camera, Shift-drag or right-drag to slide the frame, scroll to zoom
 let drag = null;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointerdown', (e) => {
-  drag = { x: e.clientX, y: e.clientY, az: engine.params.startAngle, el: engine.params.camEl };
+  if (state.placing) {
+    const hit = engine.pick(...pictureXY(e));
+    if (!hit) { toast('Click on the model itself. Esc cancels.'); return; }
+    const { done } = state.placing;
+    stopPlacing();
+    done(hit);
+    return;
+  }
+  drag = {
+    x: e.clientX, y: e.clientY, az: engine.params.startAngle, el: engine.params.camEl,
+    panX: engine.params.panX, panY: engine.params.panY, slide: e.shiftKey || e.button !== 0,
+  };
   canvas.setPointerCapture(e.pointerId);
 });
+canvas.addEventListener('dblclick', () => { change('panX', 0); change('panY', 0); });
 canvas.addEventListener('pointermove', (e) => {
   if (!drag) return;
+  if (drag.slide) {
+    // one screen pixel of drag moves the scene by one screen pixel
+    const k = (engine.pxWorld * engine.height) / canvas.getBoundingClientRect().height;
+    change('panX', drag.panX - (e.clientX - drag.x) * k);
+    change('panY', drag.panY + (e.clientY - drag.y) * k);
+    return;
+  }
   let az = drag.az - (e.clientX - drag.x) * 0.4;
   az = ((((az + 180) % 360) + 360) % 360) - 180;
   change('startAngle', Math.round(az));
@@ -422,6 +765,10 @@ window.pd = {
   ready: true,
   engine,
   async loadUrl(url, name) { await openFiles([{ name, url }]); },
+  loadObject(root, animations = [], name = 'test.glb') { adopt({ root, animations, name }); },
+  openSample,
+  showTab,
+  refresh() { syncAll(); renderItems(); },
   setParams(p) {
     if (p.preset && PRESETS[p.preset]) applyPreset(p.preset);
     engine.setAll({ ...engine.params, ...p });

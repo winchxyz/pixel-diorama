@@ -32,4 +32,15 @@ export const PRESETS = {
     grade: 0.0, keep: 0.0, lightCol: '#ffd9a0', darkCol: '#3a2a20', shadowCol: '#1d2150', shadowMix: 0.55,
     bg: '#07070c', particleCol: '#fff3c4',
   },
+  // scenes that keep their own colours and live on lamps
+  'Night street': {
+    grade: 0.15, keep: 1.0, lightCol: '#a8d8d0', darkCol: '#0c1a22', shadowCol: '#081a24', shadowMix: 0.7,
+    bg: '#020608', particleCol: '#d8fff4', daylight: 0.3,
+  },
+  'Blue hour': {
+    grade: 0.15, keep: 1.0, lightCol: '#f3c9a0', darkCol: '#22384a', shadowCol: '#1f4a5c', shadowMix: 0.6,
+    bg: '#16323a', particleCol: '#ffffff', daylight: 0.85,
+  },
 };
+// every look states the daylight, so switching back from a night look restores it
+for (const look of Object.values(PRESETS)) if (!('daylight' in look)) look.daylight = 1;

@@ -12,24 +12,44 @@ const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT || 'playwright-core');
 const [model, outDir, framesArg, paramsArg, scaleArg] = process.argv.slice(2);
 const frames = Number(framesArg || 1);
-const params = paramsArg ? JSON.parse(paramsArg) : {};
+// params: JSON text, or @file.json to read it from a file
+const params = !paramsArg ? {} : JSON.parse(paramsArg.startsWith('@') ? fs.readFileSync(paramsArg.slice(1), 'utf8') : paramsArg);
 const scale = Number(scaleArg || 4);
 const port = process.env.PORT || 5187;
 
 fs.mkdirSync(outDir, { recursive: true });
-const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+// GPU=1 runs the installed Google Chrome on the graphics card: many times faster on big scenes
+const browser = await chromium.launch(process.env.GPU
+  ? { channel: 'chrome', args: ['--use-angle=d3d11', '--ignore-gpu-blocklist', '--enable-gpu'] }
+  : { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log('[page]', m.text()); });
 page.on('pageerror', (e) => console.log('[pageerror]', e.message));
 await page.goto(`http://127.0.0.1:${port}/`);
 await page.waitForFunction(() => window.pd && window.pd.ready);
 const url = `http://127.0.0.1:${port}/local/${model.replace(/\\/g, '/')}`;
+// "lamps" and "smoke" in the params are placed the way a click would place them:
+// each has x, y in picture coordinates (-1..1, y up) plus any of its own settings.
 const info = await page.evaluate(async ([u, name, p]) => {
+  const { lamps = [], smoke = [], then = {}, ...look } = p;
   await window.pd.loadUrl(u, name);
-  window.pd.setParams(p);
-  return window.pd.info();
+  window.pd.setParams(look);
+  const e = window.pd.engine;
+  e.lights = [];
+  e.fx = [];
+  e.render(look.t ?? 0);
+  const missed = [];
+  for (const { x, y, ...v } of lamps) { const hit = e.pick(x, y); if (hit) e.addLamp(hit, v); else missed.push([x, y]); }
+  for (const { x, y, ...v } of smoke) { const hit = e.pick(x, y); if (hit) e.addSmoke(hit, v); else missed.push([x, y]); }
+  // "then" is applied after placing, so x and y above can be read off an unzoomed frame
+  window.pd.setParams(then);
+  window.pd.refresh();
+  return { setup: e.getSetup(), ...window.pd.info(), clips: e.clipNames(), lamps: e.lights.length, smoke: e.fx.length, missed };
 }, [url, path.basename(model), params]);
-console.log(JSON.stringify(info));
+const { setup, ...brief } = info;
+console.log(JSON.stringify(brief));
+// SETUP=<file> keeps the finished setup (look, lamps, smoke, camera) as JSON
+if (process.env.SETUP) fs.writeFileSync(process.env.SETUP, JSON.stringify(setup, null, 1));
 for (let i = 0; i < frames; i++) {
   const t = frames === 1 ? (params.t ?? 0) : i / frames;
   const data = await page.evaluate(([tt, s]) => window.pd.framePng(tt, s), [t, scale]);
