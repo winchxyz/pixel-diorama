@@ -3,7 +3,7 @@
 // Each frame the model is drawn three times at the target pixel size:
 //   albedo   - the model's own colours, unlit
 //   light    - white surfaces under a key light (R), sky fill (G) and back light (B)
-//   emissive - glowing parts and the floating particles
+//   emissive - glowing parts, fires and rifts, then the weather and sparks
 // A composite pass turns those into banded, tinted colour, and a final pass
 // snaps every pixel to a palette learned from the whole loop.
 import * as THREE from 'three';
@@ -40,8 +40,15 @@ export const DEFAULTS = {
   bloom: 0.5,
   particles: 24,
   particleCol: '#ffd978',
-  particleMove: 'Rise',
+  particleMove: 'Dust',
   particleSize: 1,
+  wind: 0,
+  fog: 0,
+  fogCol: '#9fb4c8',
+  fogHeight: 0.25,
+  sky: 0,
+  skyCol: '#1b2a5a',
+  stars: 0,
   base: false,
   // camera
   lens: 'Perspective',
@@ -65,6 +72,21 @@ export const LAMP = {
 export const SMOKE = {
   kind: 'Smoke', color: '#dcdce6', amount: 0.7, height: 0.5, spread: 0.06, strands: 2, lift: 0,
 };
+// Effects placed by a click. Every kind has its own fields; "name" is what the panel calls it.
+export const FX = {
+  Smoke: SMOKE,
+  Fire: { kind: 'Fire', color: '#ff8a2a', size: 0.18, power: 1.2, sparks: 0.5, shadow: true, lift: 0.02 },
+  Rift: { kind: 'Rift', color: '#ff3b2e', style: 'Claws', size: 0.3, turn: 0, power: 0.6, sparks: 0.4, pulse: 0.6, lift: 0 },
+  Sparkles: { kind: 'Sparkles', color: '#fff2b0', amount: 0.6, spread: 0.15, lift: 0.1 },
+  Beam: { kind: 'Beam', color: '#ffe6b0', amount: 0.35, length: 0.8, width: 0.12, turn: 50, tilt: 42, lift: 0 },
+};
+export const RIFT_STYLES = ['Claws', 'Crack', 'Portal'];
+export const WEATHER = ['Dust', 'Fireflies', 'Petals', 'Leaves', 'Snow', 'Rain', 'Embers'];
+const OLD_WEATHER = { Rise: 'Dust', Float: 'Fireflies', Fall: 'Petals' };
+const MAX_LIGHTS = 8;    // lamps plus the light of fires and rifts
+const MOTES = 400;
+const POINTS = 1400;
+const DROPS = 300;
 const SEG = 40;
 const STRANDS = 3;
 
@@ -85,6 +107,7 @@ float bayer(vec2 p) {
   return (m[y * 4 + x] + 0.5) / 16.0;
 }
 vec3 toGamma(vec3 c) { return pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)); }
+float hash21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float luma(vec3 c) { return dot(c, vec3(0.3, 0.59, 0.11)); }
 `;
 
@@ -120,8 +143,31 @@ uniform float uRim;
 uniform float uCreases;
 uniform float uEdges;
 uniform float uOutline;
+uniform mat4 uInvVP;
+uniform float uT;
+uniform float uFog;
+uniform float uFogH;
+uniform float uFogR;
+uniform vec3 uFogCol;
 varying vec2 vUv;
 ${COMMON}
+vec3 worldAt(vec2 uv, float d) {
+  vec4 p = uInvVP * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+  return p.xyz / p.w;
+}
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+             mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+// fog thickness over the ground: it churns in a circle, so the loop closes
+float fogN(vec2 xz) {
+  float a = 6.2831853 * uT;
+  vec2 d = vec2(cos(a), sin(a));
+  return 0.6 * vnoise(xz * 2.2 + d * 0.5) + 0.4 * vnoise(xz * 4.7 - d.yx * 0.4 + 7.3);
+}
 float viewZ(vec2 uv) {
   float d = texture2D(tDepth, uv).x;
   if (uOrtho == 1) return uNear + d * (uFar - uNear);
@@ -134,9 +180,24 @@ void main() {
   float em = max(E.r, max(E.g, E.b));
   vec4 F = texture2D(tFx, vUv);
   vec3 B = texture2D(tBloom, vUv).rgb * uBloom;
+  float b = bayer(floor(vUv * uRes));
+  vec3 fogDay = uFogCol * (0.3 + 0.7 * min(uDay, 1.0));
   if (A.a < 0.5) {
     // nothing here, or a particle, glow or smoke over the background
-    vec3 o = toGamma(pow(uBg, vec3(2.2)) + E.rgb + B);
+    vec3 o = pow(uBg, vec3(2.2));
+    if (uFog > 0.0 && uMode == 0) {
+      // the fog spreads over the ground around the model
+      vec3 a0 = worldAt(vUv, 0.0);
+      vec3 a1 = worldAt(vUv, 1.0);
+      float s = (uFogH * 0.3 - a0.y) / (a1.y - a0.y);
+      if (s > 0.0 && s < 1.0) {
+        vec3 wp = mix(a0, a1, s);
+        float f = uFog * 0.8 * mix(0.2, 1.0, fogN(wp.xz)) * smoothstep(uFogR * 1.5, uFogR * 0.7, length(wp.xz));
+        f = clamp(floor(f * 5.0 + b) / 5.0, 0.0, 1.0);
+        o = mix(o, pow(fogDay, vec3(2.2)), f);
+      }
+    }
+    o = toGamma(o + E.rgb + B);
     o = o * (1.0 - F.a) + F.rgb;
     vec3 far = abs(o - uBg);
     if (uMode == 1 || max(far.r, max(far.g, far.b)) < 0.012) { gl_FragColor = vec4(0.0); return; }
@@ -145,7 +206,6 @@ void main() {
   }
   vec3 a = toGamma(A.rgb);
   if (uMode == 1) { gl_FragColor = vec4(a, 1.0); return; }
-  float b = bayer(floor(vUv * uRes));
 
   // tint: grey and dull surfaces take the scene ramp, strong colours stay as accents
   float ln = clamp((luma(a) - uLumLo) / max(uLumHi - uLumLo, 0.05), 0.0, 1.0);
@@ -199,7 +259,15 @@ void main() {
 
   // lamps add their own colour on top of the daylight, in linear light
   vec3 lamp = texture2D(tLocal, vUv).rgb * (1.0 - 0.5 * uCreases * crease);
-  c = toGamma(pow(c * uDay, vec3(2.2)) + pow(c0, vec3(2.2)) * lamp + B);
+  c = pow(c * uDay, vec3(2.2)) + pow(c0, vec3(2.2)) * lamp;
+  if (uFog > 0.0) {
+    // ground fog: thick at the floor, gone at its height, lit by the day and by the lamps
+    vec3 wp = worldAt(vUv, texture2D(tDepth, vUv).x);
+    float f = uFog * (1.0 - smoothstep(0.0, uFogH, wp.y)) * mix(0.35, 1.0, fogN(wp.xz));
+    f = clamp(floor(f * 5.0 + b) / 5.0, 0.0, 1.0);
+    c = mix(c, pow(fogDay, vec3(2.2)) + pow(uFogCol, vec3(2.2)) * lamp * 0.6, f);
+  }
+  c = toGamma(c + B);
 
   if (em > 0.04) c = mix(c, toGamma(min(E.rgb, vec3(1.0))), smoothstep(0.04, 0.35, em));
   c = c * (1.0 - F.a) + F.rgb;
@@ -219,16 +287,37 @@ uniform vec3 uHalo2;
 uniform vec2 uHaloC;
 uniform vec2 uHaloR;
 uniform float uHaloAmt;
+uniform vec3 uSky;
+uniform float uSkyAmt;
+uniform float uStars;
+uniform float uT;
 varying vec2 vUv;
 ${COMMON}
 void main() {
   vec4 c = texture2D(tComp, vUv);
   float b = bayer(floor(vUv * uRes));
+  // the backdrop: the background colour, rising to the sky colour in dithered bands
+  vec3 sky = uBg;
+  if (uSkyAmt > 0.0) {
+    float g = clamp(vUv.y * 1.2 - 0.1, 0.0, 1.0);
+    sky = mix(uBg, uSky, uSkyAmt * floor(g * 5.0 + b * 0.999) / 5.0);
+  }
   if (c.a < 0.5) {
     float h = clamp(1.0 - length((vUv - uHaloC) / uHaloR), 0.0, 1.0);
     h = h * h * uHaloAmt * 2.2;
     float lv = floor(h + b * 0.8 + 0.1);
-    gl_FragColor = vec4(lv < 0.5 ? uBg : (lv < 1.5 ? uHalo1 : uHalo2), 1.0);
+    vec3 o = lv < 0.5 ? sky : (lv < 1.5 ? uHalo1 : uHalo2);
+    if (uStars > 0.0 && lv < 0.5) {
+      vec2 cell = floor(vUv * uRes);
+      float s = hash21(cell);
+      if (s > 1.0 - uStars * 0.02 && vUv.y > 0.12 + 0.3 * hash21(cell + 3.1)) {
+        float k = 1.0 + floor(hash21(cell + 9.7) * 3.0);
+        float tw = 0.5 + 0.5 * sin(6.2831853 * (k * uT + s * 40.0));
+        float level = tw * (0.45 + 0.55 * step(0.6, hash21(cell + 5.3)));
+        o = mix(sky, vec3(1.0, 0.96, 0.86), floor(level * 3.0 + 0.5) / 3.0);
+      }
+    }
+    gl_FragColor = vec4(o, 1.0);
     return;
   }
   // dark tones sit close together: full-strength dither there reads as noise, so it eases off
@@ -244,7 +333,7 @@ void main() {
     }
     // the background is always a colour of its own, so glow and smoke fade into it cleanly
     vec3 db = q - uBg;
-    if (dot(db * db, vec3(2.0, 4.0, 3.0)) < bd) bc = uBg;
+    if (dot(db * db, vec3(2.0, 4.0, 3.0)) < bd) bc = sky;
     q = bc;
   }
   gl_FragColor = vec4(q, 1.0);
@@ -332,6 +421,117 @@ void main() {
 }
 `;
 
+// Weather, sparks and glints: single hard pixels, each with its own colour and size.
+const PT_VERT = /* glsl */ `
+attribute vec3 aColor;
+attribute float aSize;
+varying vec3 vC;
+void main() {
+  vC = aColor;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  gl_PointSize = aSize;
+}
+`;
+const PT_FRAG = /* glsl */ `
+varying vec3 vC;
+void main() { gl_FragColor = vec4(vC, 1.0); }
+`;
+
+const GLOW_VERT = /* glsl */ `
+varying vec2 vUv;
+void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+`;
+// noise that repeats every "per" cells, so a scroll by a whole period closes the loop
+const TILE_NOISE = /* glsl */ `
+float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float tnoise(vec2 p, vec2 per) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  vec2 a = mod(i, per);
+  vec2 b = mod(i + 1.0, per);
+  return mix(mix(h21(a), h21(vec2(b.x, a.y)), f.x), mix(h21(vec2(a.x, b.y)), h21(b), f.x), f.y);
+}
+`;
+// A flame: scrolling noise inside a teardrop, cut into three flat tones.
+const FIRE = /* glsl */ `
+uniform float uT;
+uniform float uCyc;
+uniform float uSeed;
+uniform vec3 uColor;
+varying vec2 vUv;
+${TILE_NOISE}
+void main() {
+  float x = (vUv.x - 0.5) * 2.0;
+  float y = vUv.y;
+  float s = uT * uCyc;
+  float n = 0.6 * tnoise(vec2(x * 2.0 + uSeed, y * 3.0 - s * 8.0), vec2(64.0, 8.0))
+          + 0.4 * tnoise(vec2(x * 4.0 + uSeed * 2.0, y * 6.0 - s * 16.0), vec2(64.0, 16.0));
+  float lean = (tnoise(vec2(uSeed, y * 2.0 - s * 8.0), vec2(64.0, 8.0)) - 0.5) * 0.7 * y;
+  float body = 1.0 - abs(x + lean) / max(1.0 * (1.0 - y * 0.88), 0.04);
+  float heat = body * (1.25 - y) + (n - 0.5) * 1.1 * (0.25 + y);
+  heat *= smoothstep(0.0, 0.06, y);
+  if (heat < 0.22) discard;
+  vec3 c = heat < 0.45 ? uColor * vec3(0.8, 0.32, 0.2)
+         : heat < 0.85 ? uColor * 1.2
+         : mix(uColor, vec3(1.0, 0.95, 0.7), 0.75) * 1.7;
+  gl_FragColor = vec4(c, 1.0);
+}
+`;
+// A glowing mark on a surface: claw slashes, a jagged crack or a round portal.
+const RIFT = /* glsl */ `
+uniform float uT;
+uniform float uCyc;
+uniform float uSeed;
+uniform float uPulse;
+uniform int uStyle;
+uniform vec3 uColor;
+varying vec2 vUv;
+${TILE_NOISE}
+float zig(float v, float seed) {
+  float i = floor(v);
+  return mix(h21(vec2(i, seed)), h21(vec2(i + 1.0, seed)), fract(v)) - 0.5;
+}
+// heat of a jagged line along y, from -len to len, with pointed ends
+float slash(vec2 p, float len, float width, float seed, float jag) {
+  float e = clamp(1.0 - (p.y * p.y) / (len * len), 0.0, 1.0);
+  float cx = jag * (zig(p.y * 7.0 + seed, seed) + 0.5 * zig(p.y * 17.0, seed + 3.0));
+  return (1.0 - abs(p.x - cx) / (width * pow(e, 0.7) + 0.0001)) * step(abs(p.y), len);
+}
+vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - s * p.y, s * p.x + c * p.y); }
+void main() {
+  vec2 p = (vUv - 0.5) * 2.0;
+  float s = uT * uCyc;
+  float heat = 0.0;
+  if (uStyle == 0) {
+    for (int i = -1; i <= 1; i++) {
+      float fi = float(i);
+      vec2 q = p - vec2(fi * 0.3 + 0.1 * p.y * p.y, fi * 0.06);
+      heat = max(heat, slash(q, 0.86 - 0.14 * abs(fi), 0.17, uSeed + fi * 5.0, 0.05));
+    }
+  } else if (uStyle == 1) {
+    heat = slash(p, 0.92, 0.15, uSeed, 0.28);
+    heat = max(heat, slash(rot(p - vec2(0.03, 0.2), 0.9) - vec2(0.0, 0.3), 0.32, 0.1, uSeed + 2.0, 0.2));
+    heat = max(heat, slash(rot(p - vec2(-0.02, -0.25), -1.0) - vec2(0.0, 0.26), 0.28, 0.09, uSeed + 4.0, 0.2));
+  } else {
+    float r = length(p);
+    float a = atan(p.y, p.x) / 6.2831853 + 0.5;
+    float edge = 0.78 + 0.07 * (tnoise(vec2(a * 12.0 + s * 12.0, uSeed), vec2(12.0, 64.0)) - 0.5);
+    float swirl = tnoise(vec2(a * 8.0 + r * 3.0 - s * 8.0, r * 5.0 + uSeed), vec2(8.0, 64.0));
+    heat = max(1.0 - abs(r - edge) / 0.13, step(r, edge) * (0.3 + 0.55 * swirl));
+  }
+  // light runs along the mark and the whole of it breathes
+  float flow = tnoise(vec2(p.x * 3.0 + uSeed, p.y * 4.0 - s * 8.0), vec2(64.0, 8.0));
+  heat += (flow - 0.5) * 0.35 * step(0.05, heat);
+  heat *= 1.0 + uPulse * 0.3 * sin(6.2831853 * (uCyc * uT + uSeed));
+  if (heat < 0.3) discard;
+  vec3 c = heat < 0.55 ? uColor * 0.6
+         : heat < 0.8 ? uColor * 1.3
+         : mix(uColor, vec3(1.0), 0.8) * 1.8;
+  gl_FragColor = vec4(c, 1.0);
+}
+`;
+
 function rng(seed) {
   let a = seed >>> 0;
   return () => {
@@ -416,14 +616,28 @@ export class Engine {
     this._adopt(this.base);
 
     // floating particles
-    this.pointsGeo = new THREE.BufferGeometry();
-    this.pointsMat = new THREE.PointsMaterial({ size: 1, sizeAttenuation: false, color: 0xffffff });
+    // weather, sparks and glints share one buffer of points; rain is short lines
+    this.pointsMat = new THREE.ShaderMaterial({ vertexShader: PT_VERT, fragmentShader: PT_FRAG });
+    const buffer = (count) => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+      geo.setAttribute('aColor', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+      geo.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(count).fill(1), 1));
+      return geo;
+    };
+    this.pointsGeo = buffer(POINTS);
     this.points = new THREE.Points(this.pointsGeo, this.pointsMat);
-    this.points.frustumCulled = false;
-    this.points.layers.set(2);
-    this.points.visible = false;
-    this.scene.add(this.points);
+    this.dropsGeo = buffer(DROPS * 2);
+    this.drops = new THREE.LineSegments(this.dropsGeo, this.pointsMat);
+    for (const o of [this.points, this.drops]) {
+      o.frustumCulled = false;
+      o.layers.set(2);
+      o.visible = false;
+      this.scene.add(o);
+    }
     this.motes = [];
+    const fr = rng(99);
+    this._rnd = Array.from({ length: 512 }, fr);
 
     // full-screen passes
     this.quadScene = new THREE.Scene();
@@ -447,6 +661,8 @@ export class Engine {
         uLumLo: { value: 0 }, uLumHi: { value: 1 }, uExposure: { value: 1 },
         uBands: { value: 3 }, uSoft: { value: 0 }, uFill: { value: 0 }, uRim: { value: 0 },
         uCreases: { value: 0 }, uEdges: { value: 0 }, uOutline: { value: 0 },
+        uInvVP: { value: new THREE.Matrix4() }, uT: { value: 0 }, uFog: { value: 0 }, uFogH: { value: 0.25 },
+        uFogR: { value: 1 }, uFogCol: { value: v3() },
       },
     });
     this.finalMat = new THREE.ShaderMaterial({
@@ -460,6 +676,7 @@ export class Engine {
         uBg: { value: v3() }, uHalo1: { value: v3() }, uHalo2: { value: v3() },
         uHaloC: { value: new THREE.Vector2(0.5, 0.4) }, uHaloR: { value: new THREE.Vector2(0.3, 0.2) },
         uHaloAmt: { value: 0 },
+        uSky: { value: v3() }, uSkyAmt: { value: 0 }, uStars: { value: 0 }, uT: { value: 0 },
       },
     });
     this.copyMat = new THREE.ShaderMaterial({
@@ -690,8 +907,18 @@ export class Engine {
     return item;
   }
 
-  addSmoke(hit, values = {}) {
-    const item = { ...SMOKE, ...values, id: this._id++, at: hit.at, n: hit.n };
+  addSmoke(hit, values = {}) { return this.addFx('Smoke', hit, values); }
+
+  addFx(kind, hit, values = {}) {
+    const item = { ...FX[kind], ...values, id: this._id++, at: hit.at, n: hit.n };
+    // a new beam falls the way the daylight does
+    if (kind === 'Beam' && !('turn' in values)) {
+      item.turn = this.params.lightAz;
+      item.tilt = this.params.lightEl;
+      // ...unless that would send it into the wall it starts from: then it comes out of the wall instead
+      const az = THREE.MathUtils.degToRad(item.turn);
+      if (-Math.sin(az) * hit.n[0] - Math.cos(az) * hit.n[2] < -0.05) item.turn = ((item.turn + 360) % 360) - 180;
+    }
     this.fx.push(item);
     this.paletteDirty = true;
     return item;
@@ -736,13 +963,34 @@ export class Engine {
     this.setAll({ ...this.params, ...(setup.params || {}) });
     if (this.params.clip !== 'All' && !this.clipNames().includes(this.params.clip)) this.params.clip = keepClip;
     this.lights = (setup.lights || []).slice(0, MAX_LAMPS).map((l) => ({ ...LAMP, ...l, id: this._id++ }));
-    this.fx = (setup.fx || []).map((f) => ({ ...SMOKE, ...f, id: this._id++ }));
+    this.fx = (setup.fx || []).map((f) => ({ ...(FX[f.kind] || SMOKE), ...f, id: this._id++ }));
     this.paletteDirty = true;
+  }
+
+  // Fires and rifts shine: each gets a lamp of its own, as long as there is room for one.
+  _fxLamps() {
+    const out = [];
+    for (const f of this.fx) {
+      if (this.lights.length + out.length >= MAX_LIGHTS) break;
+      if (!(f.power > 0)) continue;
+      if (f.kind === 'Fire') {
+        out.push({
+          id: -f.id, kind: 'Lamp', color: f.color, power: f.power, range: Math.max(0.6, f.size * 6),
+          lift: f.size * 0.6, flicker: 0.55, shadow: f.shadow, at: this.place(f).toArray(), n: [0, 1, 0],
+        });
+      } else if (f.kind === 'Rift') {
+        out.push({
+          id: -f.id, kind: 'Lamp', color: f.color, power: f.power, range: Math.max(0.5, f.size * 3.5),
+          lift: 0.06 + f.lift, flicker: f.pulse * 0.4, shadow: false, at: f.at, n: f.n,
+        });
+      }
+    }
+    return out;
   }
 
   _syncLamps(t) {
     const live = new Set();
-    for (const item of this.lights) {
+    for (const item of [...this.lights, ...this._fxLamps()]) {
       live.add(item.id);
       let o = this._lampObjs.get(item.id);
       const water = item.kind === 'Water';
@@ -787,86 +1035,321 @@ export class Engine {
     this._lampObjs.delete(id);
   }
 
-  _syncSmoke(t) {
+  // ------------------------------------------------------------- effects
+  _fxMaterial(extra = {}) {
+    return new THREE.ShaderMaterial({
+      vertexShader: FX_VERT, fragmentShader: FX_FRAG, defines: { USE_AALPHA: 1 },
+      transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+      uniforms: { ...this.fxShared, uColor: { value: new THREE.Vector3() }, uOpacity: { value: 1 } },
+      ...extra,
+    });
+  }
+
+  _makeFx(item) {
+    const geo = new THREE.BufferGeometry();
+    let o;
+    if (item.kind === 'Smoke') {
+      const n = STRANDS * SEG * 2;
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+      geo.setAttribute('aAlpha', new THREE.BufferAttribute(new Float32Array(n), 1));
+      const index = [];
+      for (let j = 0; j < STRANDS; j++) {
+        for (let i = 0; i < SEG - 1; i++) {
+          const a = (j * SEG + i) * 2;
+          index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+        }
+      }
+      geo.setIndex(index);
+      o = new THREE.Mesh(geo, this._fxMaterial());
+      o.layers.set(1);
+    } else if (item.kind === 'Beam') {
+      // three columns of points: clear edges, full middle
+      const rows = 12;
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(rows * 9), 3));
+      geo.setAttribute('aAlpha', new THREE.BufferAttribute(new Float32Array(rows * 3), 1));
+      const index = [];
+      for (let i = 0; i < rows - 1; i++) {
+        const a = i * 3;
+        index.push(a, a + 1, a + 3, a + 1, a + 4, a + 3, a + 1, a + 2, a + 4, a + 2, a + 5, a + 4);
+      }
+      geo.setIndex(index);
+      // light adds to what is behind it
+      o = new THREE.Mesh(geo, this._fxMaterial({ blending: THREE.AdditiveBlending }));
+      o.userData.rows = rows;
+      o.layers.set(1);
+    } else if (item.kind === 'Fire' || item.kind === 'Rift') {
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(12), 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), 2));
+      geo.setIndex([0, 1, 2, 1, 3, 2]);
+      const rift = item.kind === 'Rift';
+      o = new THREE.Mesh(geo, new THREE.ShaderMaterial({
+        vertexShader: GLOW_VERT, fragmentShader: rift ? RIFT : FIRE,
+        depthWrite: false, side: THREE.DoubleSide,
+        polygonOffset: rift, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+        uniforms: {
+          uT: { value: 0 }, uCyc: { value: 1 }, uSeed: { value: (item.id * 7.31) % 50 },
+          uColor: { value: new THREE.Vector3() }, uPulse: { value: 0 }, uStyle: { value: 0 },
+        },
+      }));
+      o.layers.set(3);
+    } else {
+      return null;   // sparkles are points only
+    }
+    o.frustumCulled = false;
+    this.scene.add(o);
+    return o;
+  }
+
+  _syncFx(t) {
     const live = new Set();
-    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
-    const cyc = Math.max(1, Math.round(this.params.seconds / 4));
+    const mw = this.camera.matrixWorld;
+    const right = new THREE.Vector3().setFromMatrixColumn(mw, 0);
+    const toCam = new THREE.Vector3().setFromMatrixColumn(mw, 2);
+    const secs = this.params.seconds;
     const TAU = Math.PI * 2;
+    const lin = new THREE.Color();
     for (const item of this.fx) {
       live.add(item.id);
-      let o = this._fxObjs.get(item.id);
-      if (!o) {
-        const geo = new THREE.BufferGeometry();
-        const n = STRANDS * SEG * 2;
-        geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
-        geo.setAttribute('aAlpha', new THREE.BufferAttribute(new Float32Array(n), 1));
-        const index = [];
-        for (let j = 0; j < STRANDS; j++) {
-          for (let i = 0; i < SEG - 1; i++) {
-            const a = (j * SEG + i) * 2;
-            index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-          }
-        }
-        geo.setIndex(index);
-        o = new THREE.Mesh(geo, new THREE.ShaderMaterial({
-          vertexShader: FX_VERT, fragmentShader: FX_FRAG, defines: { USE_AALPHA: 1 },
-          transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
-          uniforms: { ...this.fxShared, uColor: { value: new THREE.Vector3() }, uOpacity: { value: 1 } },
-        }));
-        o.frustumCulled = false;
-        o.layers.set(1);
-        this.scene.add(o);
-        this._fxObjs.set(item.id, o);
-      }
-      o.material.uniforms.uColor.value.copy(hex3(item.color));
+      if (!this._fxObjs.has(item.id)) this._fxObjs.set(item.id, this._makeFx(item));
+      const o = this._fxObjs.get(item.id);
+      if (!o) continue;
       const origin = this.place(item);
       const pos = o.geometry.attributes.position;
-      const alpha = o.geometry.attributes.aAlpha;
-      const strands = Math.round(item.strands);
-      for (let j = 0; j < STRANDS; j++) {
-        const ph = j * 2.399 + item.id;
-        for (let i = 0; i < SEG; i++) {
-          const s = i / (SEG - 1);
-          const k = (j * SEG + i) * 2;
-          const amp = item.spread * (0.12 + s);
-          const x = amp * (Math.sin(TAU * (1.2 * s - cyc * t) + ph) + 0.5 * Math.sin(TAU * (2.7 * s - 2 * cyc * t) + ph * 1.7));
-          const z = amp * (Math.sin(TAU * (1.0 * s - cyc * t) + ph + 1.9) + 0.5 * Math.sin(TAU * (3.1 * s - 2 * cyc * t) + ph * 2.3));
-          const half = this.pxWorld * (0.75 + 1.5 * s);
-          const px = origin.x + x, py = origin.y + s * item.height, pz = origin.z + z;
-          pos.setXYZ(k, px - right.x * half, py - right.y * half, pz - right.z * half);
-          pos.setXYZ(k + 1, px + right.x * half, py + right.y * half, pz + right.z * half);
-          const fade = Math.min(s / 0.1, 1) * Math.pow(1 - s, 1.2);
-          const a = j < strands ? item.amount * fade * (0.7 + 0.3 * Math.sin(TAU * (2 * s - cyc * t) + ph)) : 0;
-          alpha.setX(k, a);
-          alpha.setX(k + 1, a);
+      if (item.kind === 'Smoke') {
+        const cyc = Math.max(1, Math.round(secs / 4));
+        o.material.uniforms.uColor.value.copy(hex3(item.color));
+        const alpha = o.geometry.attributes.aAlpha;
+        const strands = Math.round(item.strands);
+        for (let j = 0; j < STRANDS; j++) {
+          const ph = j * 2.399 + item.id;
+          for (let i = 0; i < SEG; i++) {
+            const s = i / (SEG - 1);
+            const k = (j * SEG + i) * 2;
+            const amp = item.spread * (0.12 + s);
+            const x = amp * (Math.sin(TAU * (1.2 * s - cyc * t) + ph) + 0.5 * Math.sin(TAU * (2.7 * s - 2 * cyc * t) + ph * 1.7));
+            const z = amp * (Math.sin(TAU * (1.0 * s - cyc * t) + ph + 1.9) + 0.5 * Math.sin(TAU * (3.1 * s - 2 * cyc * t) + ph * 2.3));
+            const half = this.pxWorld * (0.75 + 1.5 * s);
+            const px = origin.x + x, py = origin.y + s * item.height, pz = origin.z + z;
+            pos.setXYZ(k, px - right.x * half, py - right.y * half, pz - right.z * half);
+            pos.setXYZ(k + 1, px + right.x * half, py + right.y * half, pz + right.z * half);
+            const fade = Math.min(s / 0.1, 1) * Math.pow(1 - s, 1.2);
+            const a = j < strands ? item.amount * fade * (0.7 + 0.3 * Math.sin(TAU * (2 * s - cyc * t) + ph)) : 0;
+            alpha.setX(k, a);
+            alpha.setX(k + 1, a);
+          }
         }
+        alpha.needsUpdate = true;
+      } else if (item.kind === 'Beam') {
+        // a shaft of light that falls from the clicked point, wider and fainter as it goes
+        const cyc = Math.max(1, Math.round(secs / 6));
+        o.material.uniforms.uColor.value.copy(hex3(item.color));
+        const az = THREE.MathUtils.degToRad(item.turn);
+        const el = THREE.MathUtils.degToRad(item.tilt);
+        const dir = new THREE.Vector3(-Math.sin(az) * Math.cos(el), -Math.sin(el), -Math.cos(az) * Math.cos(el));
+        const side = new THREE.Vector3().crossVectors(dir, toCam).normalize();
+        const alpha = o.geometry.attributes.aAlpha;
+        const rows = o.userData.rows;
+        for (let i = 0; i < rows; i++) {
+          const s = i / (rows - 1);
+          const c = origin.clone().addScaledVector(dir, s * item.length);
+          const half = item.width * (0.5 + 0.9 * s);
+          const a = item.amount * Math.pow(1 - s, 0.8) * Math.min(s / 0.06, 1)
+            * (0.85 + 0.15 * Math.sin(TAU * (cyc * t + s * 1.5 + item.id * 0.3)));
+          for (let k = 0; k < 3; k++) {
+            pos.setXYZ(i * 3 + k, c.x + side.x * half * (k - 1), c.y + side.y * half * (k - 1), c.z + side.z * half * (k - 1));
+            alpha.setX(i * 3 + k, k === 1 ? a : 0);
+          }
+        }
+        alpha.needsUpdate = true;
+      } else if (item.kind === 'Fire') {
+        const u = o.material.uniforms;
+        u.uT.value = t;
+        u.uCyc.value = Math.max(1, Math.round(secs / 1.6));
+        lin.set(item.color);
+        u.uColor.value.set(lin.r, lin.g, lin.b);
+        // an upright card that faces the camera, pulled forward so the wall behind does not cut it
+        const w = item.size * 0.5;
+        const h = item.size * 1.7;
+        const c = origin.clone().addScaledVector(toCam, w);
+        pos.setXYZ(0, c.x - right.x * w, c.y, c.z - right.z * w);
+        pos.setXYZ(1, c.x + right.x * w, c.y, c.z + right.z * w);
+        pos.setXYZ(2, c.x - right.x * w, c.y + h, c.z - right.z * w);
+        pos.setXYZ(3, c.x + right.x * w, c.y + h, c.z + right.z * w);
+      } else if (item.kind === 'Rift') {
+        const u = o.material.uniforms;
+        u.uT.value = t;
+        u.uCyc.value = Math.max(1, Math.round(secs / 3));
+        lin.set(item.color);
+        u.uColor.value.set(lin.r, lin.g, lin.b);
+        u.uPulse.value = item.pulse;
+        u.uStyle.value = Math.max(0, RIFT_STYLES.indexOf(item.style));
+        // a card that lies on the surface, turned around its normal
+        const n = new THREE.Vector3().fromArray(item.n).normalize();
+        const ref = Math.abs(n.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, -1);
+        const a = new THREE.Vector3().crossVectors(ref, n).normalize();
+        const b = new THREE.Vector3().crossVectors(n, a);
+        const q = THREE.MathUtils.degToRad(item.turn);
+        const ax = a.clone().multiplyScalar(Math.cos(q)).addScaledVector(b, Math.sin(q)).multiplyScalar(item.size);
+        const bx = b.clone().multiplyScalar(Math.cos(q)).addScaledVector(a, -Math.sin(q)).multiplyScalar(item.size);
+        const c = origin.clone().addScaledVector(n, 0.012);
+        [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([i, j], k) => {
+          pos.setXYZ(k, c.x + ax.x * i + bx.x * j, c.y + ax.y * i + bx.y * j, c.z + ax.z * i + bx.z * j);
+        });
       }
       pos.needsUpdate = true;
-      alpha.needsUpdate = true;
     }
     for (const id of [...this._fxObjs.keys()]) {
       if (live.has(id)) continue;
       const o = this._fxObjs.get(id);
-      this.scene.remove(o);
-      o.geometry.dispose();
-      o.material.dispose();
+      if (o) {
+        this.scene.remove(o);
+        o.geometry.dispose();
+        o.material.dispose();
+      }
       this._fxObjs.delete(id);
     }
   }
 
   _buildMotes() {
     const r = rng(7);
-    const n = 160;
     this.motes = [];
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < MOTES; i++) {
       const a = r() * Math.PI * 2;
       const rad = (0.3 + 0.75 * Math.sqrt(r())) * (this.half.r + 0.25);
-      this.motes.push({
+      const m = {
         x: Math.cos(a) * rad, z: Math.sin(a) * rad, ph: r(), k: r() < 0.7 ? 1 : 2,
         wob: r() * 6.283, tw: r(), twk: 2 + Math.floor(r() * 4),
-      });
+      };
+      // weather falls over the whole scene, not only around it
+      const b = r() * Math.PI * 2;
+      const wide = Math.sqrt(r()) * (this.half.r + 0.4) * 1.15;
+      Object.assign(m, { wx: Math.cos(b) * wide, wz: Math.sin(b) * wide, r1: r(), r2: r() });
+      this.motes.push(m);
     }
-    this.pointsGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  }
+
+  // Everything drawn as single pixels: the weather, sparks of fires and rifts, glints.
+  _particles(t) {
+    const p = this.params;
+    const TAU = Math.PI * 2;
+    const P = this.pointsGeo.attributes.position.array;
+    const C = this.pointsGeo.attributes.aColor.array;
+    const S = this.pointsGeo.attributes.aSize.array;
+    let n = 0;
+    const put = (x, y, z, c, k, size) => {
+      if (n >= POINTS) return;
+      P[n * 3] = x; P[n * 3 + 1] = y; P[n * 3 + 2] = z;
+      C[n * 3] = c.r * k; C[n * 3 + 1] = c.g * k; C[n * 3 + 2] = c.b * k;
+      S[n] = size;
+      n++;
+    };
+    const D = this.dropsGeo.attributes.position.array;
+    const DC = this.dropsGeo.attributes.aColor.array;
+    let dn = 0;
+
+    const kind = OLD_WEATHER[p.particleMove] || p.particleMove;
+    const count = Math.min(Math.round(p.particles), this.motes.length);
+    const top = this.half.y * 2 + 0.25;
+    const size = Math.round(p.particleSize);
+    const col = new THREE.Color(p.particleCol);
+    const alt = col.clone().offsetHSL(-0.05, 0, -0.12);
+    const alt2 = col.clone().offsetHSL(0.04, 0.05, 0.08);
+    const wind = p.wind;
+    const every = (s) => Math.max(1, Math.round(p.seconds / s));
+    for (let i = 0; i < count; i++) {
+      const m = this.motes[i];
+      const sway = Math.sin(m.wob + 2 * TAU * t);
+      if (kind === 'Dust') {
+        const u = (m.ph + m.k * every(12) * t) % 1;
+        if (((m.tw + m.twk * t) % 1) < 0.72) put(m.x + 0.04 * sway + 0.3 * wind * u, 0.02 + u * top, m.z, col, 1, size);
+      } else if (kind === 'Fireflies') {
+        const glow = Math.sin(TAU * (m.tw + Math.ceil(m.twk / 2) * every(8) * t));
+        if (glow > 0.2) {
+          put(m.x + 0.08 * Math.sin(m.wob + TAU * t), 0.05 + m.ph * top * 0.7 + 0.05 * Math.cos(m.wob + 2 * TAU * t),
+            m.z + 0.08 * Math.cos(m.wob + TAU * t), col, glow, size);
+        }
+      } else if (kind === 'Petals') {
+        const u = (m.ph + m.k * every(12) * t) % 1;
+        put(m.wx + 0.06 * sway + (0.35 + 0.6 * wind) * (u - 0.5), 0.02 + (1 - u) * top, m.wz + 0.03 * sway, col, 1, size);
+      } else if (kind === 'Leaves') {
+        const u = (m.ph + m.k * every(9) * t) % 1;
+        const flip = Math.sin(m.wob + TAU * m.twk * every(6) * t) > 0 ? 1 : 0;
+        put(m.wx + 0.16 * sway + (0.25 + 0.8 * wind) * (u - 0.5), 0.02 + (1 - u) * top,
+          m.wz + 0.1 * Math.cos(m.wob + 2 * TAU * t), m.r1 < 0.34 ? alt : m.r1 < 0.67 ? col : alt2, 1, size + flip);
+      } else if (kind === 'Snow') {
+        const u = (m.ph + m.k * every(7) * t) % 1;
+        put(m.wx + 0.05 * Math.sin(m.wob + 3 * TAU * t) + 0.9 * wind * (u - 0.5), 0.02 + (1 - u) * top,
+          m.wz + 0.04 * sway, col, 0.65 + 0.35 * m.r2, size + (m.r1 < 0.2 ? 1 : 0));
+      } else if (kind === 'Embers') {
+        const u = (m.ph + m.k * every(5) * t) % 1;
+        if (((m.tw + m.twk * t) % 1) < 0.8) {
+          put(m.x + 0.07 * sway + 0.4 * wind * u, 0.02 + u * top, m.z + 0.05 * Math.cos(m.wob + 2 * TAU * t),
+            col, 1.6 * Math.pow(1 - u, 1.4), size);
+        }
+      } else if (kind === 'Rain' && dn < DROPS) {
+        const u = (m.ph + (3 + m.k) * every(2.2) * t) % 1;
+        const len = 0.1 + 0.08 * m.r1;
+        const lean = 0.5 * wind;
+        const y = 0.02 + (1 - u) * (top + 0.3);
+        const x = m.wx + lean * (u - 0.5) * (top + 0.3);
+        const k = 0.35 + 0.45 * m.r2;
+        const a = dn * 6;
+        D[a] = x; D[a + 1] = y; D[a + 2] = m.wz;
+        D[a + 3] = x - lean * len; D[a + 4] = y + len; D[a + 5] = m.wz;
+        for (let j = 0; j < 6; j += 3) { DC[a + j] = col.r * k; DC[a + j + 1] = col.g * k; DC[a + j + 2] = col.b * k; }
+        dn++;
+      }
+    }
+
+    const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
+    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+    const rnd = (i) => this._rnd[((i % 512) + 512) % 512];
+    const hot = new THREE.Color();
+    for (const f of this.fx) {
+      const o = this.place(f);
+      const c = new THREE.Color(f.color);
+      if (f.kind === 'Fire' || f.kind === 'Rift') {
+        // sparks climb out of it and die on the way
+        const cyc = every(2.4);
+        const rise = f.kind === 'Fire' ? f.size * 4.5 : f.size * 2.2;
+        const wide = f.kind === 'Fire' ? f.size * 0.35 : f.size * 0.8;
+        hot.copy(c).lerp(new THREE.Color(1, 0.85, 0.5), 0.35);
+        const sparks = Math.round(f.sparks * 16);
+        for (let j = 0; j < sparks; j++) {
+          const b = f.id * 31 + j * 4;
+          const u = (rnd(b) + (1 + (j % 2)) * cyc * t) % 1;
+          const a = rnd(b + 1) * TAU;
+          const drift = wide * (0.4 + u) * Math.sin(TAU * (2 * t + rnd(b + 2)));
+          put(o.x + Math.cos(a) * wide * rnd(b + 3) + drift, o.y + f.size * 0.3 + u * rise,
+            o.z + Math.sin(a) * wide * rnd(b + 3), hot, 1.8 * Math.pow(1 - u, 1.3), 1);
+        }
+      } else if (f.kind === 'Sparkles') {
+        // glints that flare into a small cross and go out
+        const cyc = every(3);
+        const glints = Math.round(f.amount * 16);
+        for (let j = 0; j < glints; j++) {
+          const b = f.id * 37 + j * 5;
+          const life = ((rnd(b) + (1 + (j % 3)) * cyc * t) % 1) / 0.4;
+          if (life >= 1) continue;
+          const k = Math.sin(Math.PI * life);
+          const a = rnd(b + 1) * TAU;
+          const r = f.spread * Math.sqrt(rnd(b + 2));
+          const x = o.x + Math.cos(a) * r, y = o.y + (rnd(b + 3) - 0.5) * 2 * f.spread, z = o.z + Math.sin(a) * r;
+          put(x, y, z, c, 1.4 * k, 1);
+          if (k > 0.75) {
+            const d = this.pxWorld;
+            for (const [i, v] of [[1, right], [-1, right], [1, up], [-1, up]]) {
+              put(x + v.x * d * i, y + v.y * d * i, z + v.z * d * i, c, 0.7 * k, 1);
+            }
+          }
+        }
+      }
+    }
+    for (const g of [this.pointsGeo, this.dropsGeo]) for (const a of Object.values(g.attributes)) a.needsUpdate = true;
+    this.pointsGeo.setDrawRange(0, n);
+    this.dropsGeo.setDrawRange(0, dn * 2);
+    this._pointCount = n;
+    this._dropCount = dn;
   }
 
   // ------------------------------------------------------------- params
@@ -880,6 +1363,8 @@ export class Engine {
 
   setAll(values) {
     for (const [k, v] of Object.entries(values)) if (k in DEFAULTS) this.params[k] = v;
+    // setups saved before the weather had names
+    this.params.particleMove = OLD_WEATHER[this.params.particleMove] || this.params.particleMove;
     this.w = 0;
     this._resize();
     this.paletteDirty = true;
@@ -903,29 +1388,6 @@ export class Engine {
       });
       this.mixer.update(0);
     }
-
-    // particles rise, fall or hang in the air, and twinkle: all periodic in t
-    const pos = this.pointsGeo.attributes.position;
-    const n = Math.min(Math.round(p.particles), this.motes.length);
-    const top = this.half.y * 2 + 0.25;
-    for (let i = 0; i < this.motes.length; i++) {
-      const m = this.motes[i];
-      const u = (m.ph + m.k * t) % 1;
-      const sway = Math.sin(m.wob + 4 * Math.PI * t);
-      if (i >= n) { pos.setXYZ(i, 0, -999, 0); continue; }
-      if (p.particleMove === 'Fall') {
-        pos.setXYZ(i, m.x + 0.06 * sway + 0.35 * u, 0.02 + (1 - u) * top, m.z + 0.03 * sway);
-      } else if (p.particleMove === 'Float') {
-        const on = ((m.tw + m.twk * t) % 1) < 0.72;
-        if (on) pos.setXYZ(i, m.x + 0.05 * sway, 0.05 + m.ph * top + 0.04 * Math.cos(m.wob + 2 * Math.PI * t), m.z);
-        else pos.setXYZ(i, 0, -999, 0);
-      } else {
-        const on = ((m.tw + m.twk * t) % 1) < 0.72;
-        if (on) pos.setXYZ(i, m.x + 0.04 * sway, 0.02 + u * top, m.z);
-        else pos.setXYZ(i, 0, -999, 0);
-      }
-    }
-    pos.needsUpdate = true;
 
     // camera: stands still or turns around the model, with an eased push-in at mid loop
     let k = 0.5 - 0.5 * Math.cos(2 * Math.PI * t);
@@ -962,7 +1424,8 @@ export class Engine {
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
     this._syncLamps(t);
-    this._syncSmoke(t);
+    this._syncFx(t);
+    this._particles(t);
 
     const la = THREE.MathUtils.degToRad(p.lightAz);
     const le = THREE.MathUtils.degToRad(p.lightEl);
@@ -1004,6 +1467,12 @@ export class Engine {
     c.uCreases.value = p.creases;
     c.uEdges.value = p.edges;
     c.uOutline.value = p.outline;
+    c.uInvVP.value.multiplyMatrices(this.camera.matrixWorld, this.camera.projectionMatrixInverse);
+    c.uT.value = this.t;
+    c.uFog.value = p.fog;
+    c.uFogH.value = Math.max(p.fogHeight, 0.01);
+    c.uFogR.value = this.half.r + 0.3;
+    c.uFogCol.value.copy(hex3(p.fogCol));
 
     const f = this.finalMat.uniforms;
     f.tComp.value = this.rtComp.texture;
@@ -1015,6 +1484,10 @@ export class Engine {
     f.uHalo2.value.copy(bg).lerp(tint, 0.16);
     for (const u of [f.uBg, f.uHalo1, f.uHalo2]) u.value.multiplyScalar(255).round().divideScalar(255);
     f.uHaloAmt.value = p.glow;
+    f.uSky.value.copy(hex3(p.skyCol));
+    f.uSkyAmt.value = p.sky;
+    f.uStars.value = p.stars;
+    f.uT.value = this.t;
     // the glow sits on the ground under the model
     const g = new THREE.Vector3(0, -0.05, 0).project(this.camera);
     const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
@@ -1047,7 +1520,7 @@ export class Engine {
   _draw(mode) {
     const r = this.renderer;
     const p = this.params;
-    this.points.visible = false;
+    this.points.visible = this.drops.visible = false;
     this._rig(false);
     this._pass('albedo', this.rtAlbedo);
     r.shadowMap.needsUpdate = true;
@@ -1069,6 +1542,12 @@ export class Engine {
         this.localCleared = true;
       }
       this._pass('emis', this.rtEmis);
+      // fires and rifts glow: they join the emissive picture before it is blurred
+      this.camera.layers.set(3);
+      r.autoClear = false;
+      r.render(this.scene, this.camera);
+      r.autoClear = true;
+      this.camera.layers.set(0);
       // smoke and glass, tested against the scene's depth
       this.fxShared.tDepth.value = this.rtAlbedo.depthTexture;
       this.camera.layers.set(1);
@@ -1088,17 +1567,16 @@ export class Engine {
       blur(this.rtBlurA, this.rtBlurB, 2.5, 0);
       blur(this.rtBlurB, this.rtBlurA, 0, 2.5);
       // particles go in after the glow is taken, so each stays one crisp dot
-      if (p.particles > 0) {
-        this.pointsMat.color.set(p.particleCol);
-        this.pointsMat.size = Math.round(p.particleSize);
-        this.points.visible = true;
+      if (this._pointCount || this._dropCount) {
+        this.points.visible = this._pointCount > 0;
+        this.drops.visible = this._dropCount > 0;
         this.camera.layers.set(2);
         r.autoClear = false;
         r.setRenderTarget(this.rtEmis);
         r.render(this.scene, this.camera);
         r.autoClear = true;
         this.camera.layers.set(0);
-        this.points.visible = false;
+        this.points.visible = this.drops.visible = false;
       }
     }
     this._uniforms();

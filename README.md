@@ -25,8 +25,15 @@ You drop a model. The editor draws it at a low resolution with hard pixels, cuts
 | Click a wall, a window or a floor | A coloured lamp there, with shadows and an optional flicker |
 | Switch a lamp to *Water* | Moving light, as under an aquarium |
 | Click a chimney or a cup | Thin curling smoke |
+| Pick *Campfire*, *Torch* or *Candle* and click | A flame with sparks that lights what is around it |
+| Pick *Claw marks*, *Crack* or *Portal* and click a wall | A glowing, breathing mark on that surface |
+| Choose *Snow*, *Rain* or *Leaves* | Weather over the whole scene, with wind |
 | Pick *Night street* or *Blue hour* | The daylight goes down and the lamps take over |
 | Press *Save* | A PNG, a GIF or an MP4 that loops without a jump |
+
+<p align="center">
+  <img src="docs/effects.png" width="532" alt="The street corner on a snowy night: a campfire, glowing claw marks on a wall, a violet portal, ground fog and stars">
+</p>
 
 <p align="center">
   <img src="docs/ui.png" alt="The editor: the scene on the left with a ring on every lamp, the lamp settings on the right">
@@ -40,10 +47,15 @@ You drop a model. The editor draws it at a low resolution with hard pixels, cuts
 - **Two lenses.** Perspective or isometric. The camera turns around the model or stands still. Drag to turn and tilt, Shift-drag to slide the frame, scroll to zoom, double-click to centre.
 - **Lamps.** Up to six, each with a colour, power, reach, flicker and shadows. A ring marks each one on the scene: drag the ring to move the lamp.
 - **Water light.** A lamp that projects a moving web of light.
-- **Smoke.** One to three strands, with height, curl and colour.
+- **Smoke and steam.** One to three strands, with height, curl and colour.
+- **Fire.** Campfire, torch or candle: a three-tone flame, sparks, and a flickering light of its own.
+- **Rifts.** Claw marks, a jagged crack or a round portal, drawn on any surface. They glow, pulse, shed sparks and light the wall.
+- **Sparkles and light beams.** Glints that flare into a small cross, and a shaft of light from a window.
+- **Weather.** Dust, fireflies, petals, leaves, snow, rain or embers, up to 400 pieces, with wind.
+- **Fog.** Ground fog that thins with height, churns slowly and takes the colour of the lamps in it.
+- **Sky.** A second colour that rises behind the scene in dithered bands, and twinkling stars.
 - **Glass.** Clear materials are drawn over the scene, so what is behind them stays visible.
 - **Glow.** Bright parts of the model bloom into the pixels around them.
-- **Air.** Up to 160 particles that rise, fall or hang.
 - **Ten looks.** Amber dusk, Violet ruin, Toxic lab, Swamp, Mint, Ember, Ink, Model colours, Night street and Blue hour. Each is a start: every colour and amount stays editable.
 - **Palette.** 4 to 48 colours, learned once for the whole loop, so colours do not flicker between frames. Optional ordered dither that eases off in the dark.
 - **Depth cues.** Darker creases, lighter outer edges and an optional outline, all taken from the depth buffer.
@@ -72,11 +84,11 @@ Free models to try: [poly.pizza](https://poly.pizza), [kenney.nl](https://kenney
 model ──► colour   own colours and textures, no light
       ──► light    white surfaces: key light + shadows (R), sky (G), back light (B)
       ──► lamps    white surfaces under the placed lamps, in full colour
-      ──► glow     emissive parts ──► blur ──► bloom;  then the particles
-      ──► over     smoke and glass, hidden where the scene is nearer
+      ──► glow     emissive parts, fires and rifts ──► blur ──► bloom;  then weather and sparks
+      ──► over     smoke, light beams and glass, hidden where the scene is nearer
                         │
                         ▼
-        composite: tint ► light steps ► creases and edges ► + lamps ► + glow ► + smoke
+        composite: tint ► light steps ► creases and edges ► + lamps ► fog ► + glow ► + smoke
                         │
                         ▼
         final: ordered dither ► nearest colour of the loop's palette
@@ -87,7 +99,9 @@ model ──► colour   own colours and textures, no light
 - **Lamps** are real point and spot lights with shadow maps. They are added in linear light on top of the stepped daylight, so a dark scene can live on them alone.
 - **Water light** is a spot light with a projected pattern: the borders between moving cells of a noise field, drawn fresh every frame.
 - **Smoke** is a few camera-facing ribbons, at least one and a half pixels wide so no row is skipped, tested against the scene's depth.
-- **The loop closes** because every moving thing (clips, flicker, water, smoke, particles) depends on the loop position through whole-number frequencies only.
+- **Fire and rifts** are small cards with a shader: noise that repeats, scrolled by a whole number of periods and cut into three flat tones. A fire stands upright and faces the camera; a rift lies on the surface that was clicked. Each brings a lamp of its own.
+- **Fog** is worked out per pixel from the depth buffer: the height of the surface above the ground decides how much of it there is.
+- **The loop closes** because every moving thing (clips, flicker, water, smoke, flames, weather) depends on the loop position through whole-number frequencies only.
 - **The palette** is learned once per loop with k-means from eight moments of it. The background is always a colour of its own, so glow and smoke fade into it cleanly.
 
 No build step. Plain ES modules, [three.js](https://threejs.org) is vendored in `vendor/`.
@@ -102,7 +116,7 @@ Then open http://127.0.0.1:5187.
 
 | File | What it holds |
 | --- | --- |
-| `src/engine.js` | The renderer: passes, shaders, lamps, smoke, camera, palette |
+| `src/engine.js` | The renderer: passes, shaders, lamps, effects, weather, camera, palette |
 | `src/app.js` | The editor: panel, placing, markers, export, saved setups |
 | `src/palette.js`, `src/gif.js`, `src/mp4.js` | k-means palette, GIF writer, MP4 writer (WebCodecs) |
 | `samples/`, `src/samples.js` | The templates: a model, its setup and a thumbnail each |
@@ -122,7 +136,7 @@ node tools/scene.mjs out
 
 ## Limits
 
-- Lamps are capped at six: each one with shadows draws the scene six more times.
+- Lamps are capped at six, and lamps plus the lights of fires and rifts at eight: each one with shadows draws the scene six more times.
 - Glass is drawn as a flat tint. It does not bend or reflect what is behind it.
 - Skinned glass and animated materials are not handled.
 - Video needs WebCodecs for exact frame timing. Without it the editor records the canvas in real time.

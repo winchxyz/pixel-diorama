@@ -59,9 +59,20 @@ const info = await page.evaluate(async () => {
   const water = e.addLamp(e.pick(-0.15, -0.35), { kind: 'Water', color: '#4fffd2', power: 1.6, range: 2.5, lift: 0.5 });
   const lamp = e.addLamp(e.pick(0.55, 0.45), { color: '#ff9a4a', power: 1.4, range: 1.2, lift: 0.15, flicker: 0.6 });
   const smoke = e.addSmoke(e.pick(0.42, 0.05), { height: 0.6 });
+  // one of every other effect, with weather, fog and a sky
+  const put = (kind, x, y, v) => { const hit = e.pick(x, y); return hit && e.addFx(kind, hit, v); };
+  const fx = [
+    put('Fire', 0.1, -0.3, { size: 0.2 }),
+    put('Rift', -0.05, 0.05, { style: 'Claws', size: 0.25 }),
+    put('Rift', 0.3, -0.4, { style: 'Portal', color: '#a05cff', size: 0.2 }),
+    put('Rift', 0.0, 0.4, { style: 'Crack', color: '#ff7a1e', size: 0.25 }),
+    put('Sparkles', -0.3, -0.2, { amount: 1 }),
+    put('Beam', 0.25, 0.3, { lift: 0.05, length: 1.4, amount: 0.6 }),
+  ];
+  window.pd.setParams({ particleMove: 'Snow', particles: 150, particleCol: '#ffffff', fog: 0.5, sky: 0.8, stars: 0.5 });
   window.pd.refresh();
   return { ...window.pd.info(), lens: e.params.lens, turns: e.params.turns, clip: e.params.clip,
-    placed: [!!water, !!lamp, !!smoke], glass: e.glass.length };
+    placed: [!!water, !!lamp, !!smoke], fx: fx.filter(Boolean).length, glass: e.glass.length };
 });
 console.log(JSON.stringify(info));
 

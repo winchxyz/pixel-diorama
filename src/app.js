@@ -1,5 +1,5 @@
 // The editor: panel controls, playback, file loading and export around the engine.
-import { Engine, DEFAULTS, MAX_LAMPS } from './engine.js';
+import { Engine, DEFAULTS, MAX_LAMPS, RIFT_STYLES, WEATHER } from './engine.js';
 import { loadModel, filesFromList } from './loaders.js';
 import { GifWriter } from './gif.js';
 import { pickAvc, encodeMp4 } from './mp4.js';
@@ -59,13 +59,25 @@ const SECTIONS = [
     { type: 'range', key: 'bloom', label: 'Bloom', min: 0, max: 1, step: 0.01 },
     { type: 'check', key: 'base', label: 'Round base' },
   ] },
+  { tab: 'Light', title: 'Sky', rows: [
+    { type: 'range', key: 'sky', label: 'Sky', min: 0, max: 1, step: 0.01 },
+    { type: 'color', key: 'skyCol', label: 'Sky colour' },
+    { type: 'range', key: 'stars', label: 'Stars', min: 0, max: 1, step: 0.01 },
+  ] },
   { tab: 'Scene', items: 'lamps' },
-  { tab: 'Scene', items: 'smoke' },
-  { tab: 'Scene', title: 'Air', rows: [
-    { type: 'range', key: 'particles', label: 'Particles', min: 0, max: 160, step: 1 },
+  { tab: 'Scene', items: 'fx' },
+  { tab: 'Scene', title: 'Weather', rows: [
+    { type: 'select', key: 'particleMove', label: 'Kind', options: WEATHER,
+      after: (kind) => { for (const [k, v] of Object.entries(WEATHER_LOOKS[kind])) engine.set(k, v); } },
+    { type: 'range', key: 'particles', label: 'Amount', min: 0, max: 400, step: 1 },
     { type: 'color', key: 'particleCol', label: 'Colour' },
-    { type: 'select', key: 'particleMove', label: 'Motion', options: ['Rise', 'Fall', 'Float'] },
     { type: 'range', key: 'particleSize', label: 'Size', min: 1, max: 3, step: 1, unit: ' px' },
+    { type: 'range', key: 'wind', label: 'Wind', min: -1, max: 1, step: 0.01 },
+  ] },
+  { tab: 'Scene', title: 'Fog', rows: [
+    { type: 'range', key: 'fog', label: 'Fog', min: 0, max: 1, step: 0.01 },
+    { type: 'color', key: 'fogCol', label: 'Colour' },
+    { type: 'range', key: 'fogHeight', label: 'Height', min: 0.03, max: 1.5, step: 0.01 },
   ] },
   { tab: 'Camera', title: 'Motion', show: () => engine.clips.length > 0, rows: [
     { type: 'select', key: 'clip', label: 'Clip', options: () => ['All', ...engine.clipNames()] },
@@ -81,6 +93,32 @@ const SECTIONS = [
     { type: 'range', key: 'seconds', label: 'Loop length', min: 2, max: 30, step: 1, unit: ' s' },
   ] },
 ];
+
+// What each kind of weather starts with; every value stays editable.
+const WEATHER_LOOKS = {
+  Dust: { particles: 24, particleCol: '#ffd978', particleSize: 1 },
+  Fireflies: { particles: 28, particleCol: '#d8ff7a', particleSize: 1 },
+  Petals: { particles: 60, particleCol: '#ffc2d4', particleSize: 1 },
+  Leaves: { particles: 60, particleCol: '#d9822b', particleSize: 2 },
+  Snow: { particles: 220, particleCol: '#ffffff', particleSize: 1 },
+  Rain: { particles: 200, particleCol: '#a9c8ea', particleSize: 1 },
+  Embers: { particles: 50, particleCol: '#ff9a3c', particleSize: 1 },
+};
+
+// The effects on offer: a name, the kind behind it and where its values start.
+const FX_PRESETS = {
+  Smoke: ['Smoke', {}],
+  Steam: ['Smoke', { color: '#ffffff', amount: 0.5, height: 0.25, spread: 0.09, strands: 3 }],
+  Campfire: ['Fire', { size: 0.22, sparks: 0.7, power: 1.5 }],
+  Torch: ['Fire', { size: 0.1, sparks: 0.3, power: 1 }],
+  Candle: ['Fire', { size: 0.045, sparks: 0, power: 0.5 }],
+  'Claw marks': ['Rift', { style: 'Claws' }],
+  Crack: ['Rift', { style: 'Crack', color: '#ff7a1e' }],
+  Portal: ['Rift', { style: 'Portal', color: '#a05cff', size: 0.35, sparks: 0.6 }],
+  Sparkles: ['Sparkles', {}],
+  'Light beam': ['Beam', {}],
+};
+const is = (...kinds) => (it) => kinds.includes(it.kind);
 
 // Things placed on the scene by a click. Each kind gets a panel section with one block per item.
 const ITEMS = {
@@ -98,16 +136,28 @@ const ITEMS = {
       { type: 'check', key: 'shadow', label: 'Shadows', when: (it) => it.kind === 'Lamp' },
     ],
   },
-  smoke: {
-    title: 'Smoke', add: 'Add smoke', hint: 'Click the scene where the smoke starts.',
-    list: () => engine.fx, max: 8,
-    make: (hit) => engine.addSmoke(hit),
+  fx: {
+    title: 'Effects', add: 'Add effect…', hint: 'Click the scene where it goes.',
+    list: () => engine.fx, max: 12,
+    presets: FX_PRESETS,
+    make: (hit, name) => engine.addFx(FX_PRESETS[name][0], hit, { ...FX_PRESETS[name][1], name }),
     fields: [
+      { type: 'select', key: 'style', label: 'Shape', options: RIFT_STYLES, when: is('Rift') },
       { type: 'color', key: 'color', label: 'Colour' },
-      { type: 'range', key: 'amount', label: 'Amount', min: 0, max: 1, step: 0.01 },
-      { type: 'range', key: 'height', label: 'Height', min: 0.05, max: 2, step: 0.01 },
-      { type: 'range', key: 'spread', label: 'Curl', min: 0, max: 0.3, step: 0.005 },
-      { type: 'range', key: 'strands', label: 'Strands', min: 1, max: 3, step: 1 },
+      { type: 'range', key: 'amount', label: 'Amount', min: 0, max: 1, step: 0.01, when: is('Smoke', 'Sparkles', 'Beam') },
+      { type: 'range', key: 'size', label: 'Size', min: 0.02, max: 0.8, step: 0.005, when: is('Fire', 'Rift') },
+      { type: 'range', key: 'height', label: 'Height', min: 0.05, max: 2, step: 0.01, when: is('Smoke') },
+      { type: 'range', key: 'spread', label: 'Curl', min: 0, max: 0.3, step: 0.005, when: is('Smoke') },
+      { type: 'range', key: 'spread', label: 'Spread', min: 0.02, max: 0.8, step: 0.01, when: is('Sparkles') },
+      { type: 'range', key: 'strands', label: 'Strands', min: 1, max: 3, step: 1, when: is('Smoke') },
+      { type: 'range', key: 'length', label: 'Length', min: 0.1, max: 3, step: 0.01, when: is('Beam') },
+      { type: 'range', key: 'width', label: 'Width', min: 0.02, max: 0.6, step: 0.01, when: is('Beam') },
+      { type: 'range', key: 'turn', label: 'Turn', min: -180, max: 180, step: 1, when: is('Beam', 'Rift') },
+      { type: 'range', key: 'tilt', label: 'Slope', min: 5, max: 90, step: 1, when: is('Beam') },
+      { type: 'range', key: 'power', label: 'Light', min: 0, max: 4, step: 0.01, when: is('Fire', 'Rift') },
+      { type: 'range', key: 'sparks', label: 'Sparks', min: 0, max: 1, step: 0.01, when: is('Fire', 'Rift') },
+      { type: 'range', key: 'pulse', label: 'Pulse', min: 0, max: 1, step: 0.01, when: is('Rift') },
+      { type: 'check', key: 'shadow', label: 'Shadows', when: is('Fire') },
       { type: 'range', key: 'lift', label: 'Lift', min: 0, max: 1, step: 0.01 },
     ],
   },
@@ -210,7 +260,7 @@ function buildItems(kind) {
       const head = el('button', 'itemhead');
       const dot = el('span', 'dot');
       dot.style.background = item.color;
-      head.append(dot, el('span', null, `${item.kind} ${i + 1}`));
+      head.append(dot, el('span', null, `${item.name || item.kind} ${i + 1}`));
       head.setAttribute('aria-expanded', String(state.selected === item));
       head.addEventListener('click', () => { state.selected = state.selected === item ? null : item; renderItems(); });
       block.append(head);
@@ -222,12 +272,25 @@ function buildItems(kind) {
       }
       g.append(block);
     });
-    const add = el('button', null, def.add);
-    add.disabled = !state.loaded || list.length >= def.max;
-    add.addEventListener('click', () => {
-      startPlacing(def.hint, (hit) => { state.selected = def.make(hit); touched(); renderItems(); });
-    });
-    g.append(add);
+    const full = !state.loaded || list.length >= def.max;
+    const place = (name) => {
+      startPlacing(def.hint, (hit) => { state.selected = def.make(hit, name); touched(); renderItems(); });
+    };
+    if (def.presets) {
+      // one list of everything that can be added
+      const add = el('select', 'add');
+      add.append(new Option(def.add, ''));
+      for (const name of Object.keys(def.presets)) add.append(new Option(name, name));
+      add.disabled = full;
+      add.setAttribute('aria-label', def.add);
+      add.addEventListener('change', () => { const name = add.value; add.value = ''; if (name) place(name); });
+      g.append(add);
+    } else {
+      const add = el('button', null, def.add);
+      add.disabled = full;
+      add.addEventListener('click', () => place());
+      g.append(add);
+    }
   };
   itemSections[kind] = { render, list: def.list };
   render();
@@ -277,7 +340,7 @@ function buildRow(row) {
       }
     };
     fill();
-    input.addEventListener('change', () => { change(row.key, input.value); syncAll(); });
+    input.addEventListener('change', () => { change(row.key, input.value); row.after?.(input.value); syncAll(); });
     sync.push(() => { fill(); input.value = engine.params[row.key]; });
   } else if (row.type === 'color') {
     input = el('input');
@@ -387,10 +450,8 @@ function applyPreset(name) {
 function fitCanvas() {
   const w = engine.width, h = engine.height;
   const availW = stage.clientWidth - 28, availH = stage.clientHeight - 28;
-  let k = Math.min(availW / w, availH / h);
-  // a whole number of screen pixels per picture pixel keeps every pixel the same size
-  const dpr = window.devicePixelRatio || 1;
-  if (k * dpr >= 1) k = Math.floor(k * dpr) / dpr;
+  // the picture always fills the stage, so changing the resolution changes the pixel size, not the picture size
+  const k = Math.min(availW / w, availH / h);
   canvas.style.width = `${Math.round(w * k)}px`;
   canvas.style.height = `${Math.round(h * k)}px`;
 }
@@ -602,7 +663,7 @@ function updateMarks() {
       m.style.top = `${r.top - s.top + p.y * r.height}px`;
       m.style.setProperty('--c', item.color);
       m.classList.toggle('on', state.selected === item);
-      m.setAttribute('aria-label', `${item.kind} ${i + 1}: drag to move`);
+      m.setAttribute('aria-label', `${item.name || item.kind} ${i + 1}: drag to move`);
     });
   }
   for (const [id, m] of markEls) if (!live.has(id)) { m.remove(); markEls.delete(id); }
