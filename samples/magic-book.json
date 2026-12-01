@@ -1,0 +1,112 @@
+{
+ "credit": "Magic Book [Stylized] by MAR.COS. · CC BY 4.0",
+ "preset": "Custom",
+ "params": {
+  "height": 266,
+  "aspect": "1:1",
+  "grade": 0,
+  "lightCol": "#ffe2c4",
+  "darkCol": "#0c0818",
+  "shadowCol": "#1c1238",
+  "shadowMix": 0.5,
+  "keep": 1,
+  "colors": 44,
+  "dither": 0.25,
+  "lightAz": 50,
+  "lightEl": 45,
+  "exposure": 0.95,
+  "daylight": 0.75,
+  "bands": 4,
+  "soft": 0,
+  "fill": 0.4,
+  "rim": 0.4,
+  "creases": 0.6,
+  "edges": 0.3,
+  "outline": 0,
+  "bg": "#05040a",
+  "glow": 0.5,
+  "bloom": 0.8,
+  "particles": 30,
+  "particleCol": "#ffb04a",
+  "particleMove": "Embers",
+  "particleSize": 1,
+  "wind": 0,
+  "fog": 0.4,
+  "fogCol": "#5a3aa0",
+  "fogHeight": 0.12,
+  "sky": 0,
+  "skyCol": "#1b2a5a",
+  "stars": 0,
+  "base": false,
+  "lens": "Isometric",
+  "camEl": 30,
+  "zoom": 1.12,
+  "panX": -0.03,
+  "panY": 0.03,
+  "startAngle": -35,
+  "turns": 0,
+  "push": 0,
+  "seconds": 10,
+  "clip": "All",
+  "animSpeed": 1
+ },
+ "lights": [
+  {
+   "kind": "Lamp",
+   "color": "#ff4a5a",
+   "power": 2.4,
+   "range": 0.8,
+   "lift": 0.12,
+   "flicker": 0.4,
+   "shadow": true,
+   "at": [
+    0.03163304724180889,
+    0.511340911226995,
+    -0.30669369270873176
+   ],
+   "n": [
+    -0.7048164980667685,
+    0.5462758675133461,
+    0.45256643780271416
+   ]
+  },
+  {
+   "kind": "Lamp",
+   "color": "#5aa0ff",
+   "power": 2,
+   "range": 0.6,
+   "lift": 0.12,
+   "flicker": 0.2,
+   "shadow": true,
+   "at": [
+    -0.5782940726955039,
+    0.4754327039137789,
+    -0.02839940262347468
+   ],
+   "n": [
+    -0.977443275953056,
+    -0.0824831201438072,
+    -0.1944252483231027
+   ]
+  }
+ ],
+ "fx": [
+  {
+   "kind": "Sparkles",
+   "color": "#ffd8a0",
+   "amount": 1,
+   "spread": 0.2,
+   "lift": 0.2,
+   "at": [
+    0.03163304724180889,
+    0.511340911226995,
+    -0.30669369270873176
+   ],
+   "n": [
+    -0.7048164980667685,
+    0.5462758675133461,
+    0.45256643780271416
+   ]
+  }
+ ]
+}

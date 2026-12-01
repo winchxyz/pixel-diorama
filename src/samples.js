@@ -3,6 +3,10 @@
 // The setup's "credit" line is shown under the scene, so the model's author is always named.
 export const SAMPLES = [
   { id: 'littlest-tokyo', title: 'Night corner' },
+  { id: 'isometric-cafe', title: 'Late café' },
+  { id: 'magic-brew', title: 'Fairy brew' },
+  { id: 'tiny-room', title: 'Morning room' },
+  { id: 'magic-book', title: 'Spell book' },
 ];
 
 export const sampleUrl = (id, ext) => new URL(`../samples/${id}.${ext}`, import.meta.url).href;

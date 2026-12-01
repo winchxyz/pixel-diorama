@@ -1,0 +1,170 @@
+{
+ "credit": "DAE Crib - Fairy's Magic Brew Boutique by Julija_Prysmantaite · CC BY 4.0",
+ "preset": "Custom",
+ "params": {
+  "height": 266,
+  "aspect": "1:1",
+  "grade": 0.2,
+  "lightCol": "#b8c8ff",
+  "darkCol": "#120a26",
+  "shadowCol": "#0c0820",
+  "shadowMix": 0.75,
+  "keep": 1,
+  "colors": 44,
+  "dither": 0.25,
+  "lightAz": 60,
+  "lightEl": 40,
+  "exposure": 0.8,
+  "daylight": 0.5,
+  "bands": 4,
+  "soft": 0,
+  "fill": 0.3,
+  "rim": 0.2,
+  "creases": 0.6,
+  "edges": 0.3,
+  "outline": 0,
+  "bg": "#06040e",
+  "glow": 0.35,
+  "bloom": 0.7,
+  "particles": 26,
+  "particleCol": "#c8ff9a",
+  "particleMove": "Fireflies",
+  "particleSize": 1,
+  "wind": 0,
+  "fog": 0.35,
+  "fogCol": "#6a58c0",
+  "fogHeight": 0.14,
+  "sky": 0.8,
+  "skyCol": "#241a52",
+  "stars": 0.5,
+  "base": false,
+  "lens": "Isometric",
+  "camEl": 28,
+  "zoom": 1.1,
+  "panX": 0,
+  "panY": -0.02,
+  "startAngle": 145,
+  "turns": 0,
+  "push": 0,
+  "seconds": 10,
+  "clip": "All",
+  "animSpeed": 1
+ },
+ "lights": [
+  {
+   "kind": "Lamp",
+   "color": "#c060ff",
+   "power": 2.4,
+   "range": 0.7,
+   "lift": 0.1,
+   "flicker": 0.35,
+   "shadow": true,
+   "at": [
+    -0.21956723121942562,
+    0.45671804912199393,
+    0.070337715306404
+   ],
+   "n": [
+    0.43323176755923865,
+    0.6298050186437639,
+    -0.6447137923672999
+   ]
+  },
+  {
+   "kind": "Water",
+   "color": "#48c8ff",
+   "power": 2,
+   "range": 0.8,
+   "lift": 0.3,
+   "flicker": 0,
+   "shadow": true,
+   "at": [
+    -0.3694739762995638,
+    0.09663090650531643,
+    -0.40786258607202286
+   ],
+   "n": [
+    0.46312956462971694,
+    0.4372559946614236,
+    -0.7709203600233542
+   ]
+  },
+  {
+   "kind": "Lamp",
+   "color": "#ffc860",
+   "power": 2,
+   "range": 0.8,
+   "lift": 0.05,
+   "flicker": 0.3,
+   "shadow": true,
+   "at": [
+    -0.3043675297159929,
+    1.0745804457245125,
+    0.35048453108285704
+   ],
+   "n": [
+    0.4054872209477899,
+    0.6118107594505815,
+    -0.6791669222426405
+   ]
+  },
+  {
+   "kind": "Lamp",
+   "color": "#ff9a40",
+   "power": 1.6,
+   "range": 0.5,
+   "lift": 0.06,
+   "flicker": 0.5,
+   "shadow": true,
+   "at": [
+    -0.1813515970066787,
+    0.139520643343202,
+    0.07189170001112224
+   ],
+   "n": [
+    0.1847976625641572,
+    0.21999669047497594,
+    -0.9578367711102354
+   ]
+  }
+ ],
+ "fx": [
+  {
+   "kind": "Smoke",
+   "color": "#d8b8ff",
+   "amount": 0.6,
+   "height": 0.3,
+   "spread": 0.1,
+   "strands": 3,
+   "lift": 0,
+   "name": "Steam",
+   "at": [
+    -0.2158852403914987,
+    0.4479766356798032,
+    0.06507928744465731
+   ],
+   "n": [
+    0.5421774308725282,
+    0.2346297745744661,
+    -0.8068410638630139
+   ]
+  },
+  {
+   "kind": "Sparkles",
+   "color": "#e6c8ff",
+   "amount": 0.9,
+   "spread": 0.14,
+   "lift": 0.15,
+   "at": [
+    -0.2158852403914987,
+    0.4479766356798032,
+    0.06507928744465731
+   ],
+   "n": [
+    0.5421774308725282,
+    0.2346297745744661,
+    -0.8068410638630139
+   ]
+  }
+ ]
+}

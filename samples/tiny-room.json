@@ -1,0 +1,96 @@
+{
+ "credit": "Tiny Isometric Room by 3DECraft · CC BY 4.0",
+ "preset": "Custom",
+ "params": {
+  "height": 266,
+  "aspect": "1:1",
+  "grade": 0.05,
+  "lightCol": "#f0b24a",
+  "darkCol": "#4a2410",
+  "shadowCol": "#232c63",
+  "shadowMix": 0.85,
+  "keep": 1,
+  "colors": 44,
+  "dither": 0.25,
+  "lightAz": 50,
+  "lightEl": 42,
+  "exposure": 1,
+  "daylight": 1,
+  "bands": 4,
+  "soft": 0,
+  "fill": 0.3,
+  "rim": 0,
+  "creases": 0.6,
+  "edges": 0.3,
+  "outline": 0,
+  "bg": "#1a1622",
+  "glow": 0.25,
+  "bloom": 0.5,
+  "particles": 60,
+  "particleCol": "#fff0cc",
+  "particleMove": "Dust",
+  "particleSize": 1,
+  "wind": 0,
+  "fog": 0,
+  "fogCol": "#9fb4c8",
+  "fogHeight": 0.25,
+  "sky": 0,
+  "skyCol": "#1b2a5a",
+  "stars": 0,
+  "base": false,
+  "lens": "Isometric",
+  "camEl": 30,
+  "zoom": 1.05,
+  "panX": 0,
+  "panY": 0,
+  "startAngle": 55,
+  "turns": 0,
+  "push": 0,
+  "seconds": 10,
+  "clip": "All",
+  "animSpeed": 1
+ },
+ "lights": [
+  {
+   "kind": "Lamp",
+   "color": "#8ac8ff",
+   "power": 1.4,
+   "range": 0.5,
+   "lift": 0.1,
+   "flicker": 0,
+   "shadow": true,
+   "at": [
+    -0.4603023235917686,
+    0.594339118437825,
+    -0.5106103976582204
+   ],
+   "n": [
+    0.25000001247629877,
+    0.25881920241197454,
+    0.9330126549113252
+   ]
+  }
+ ],
+ "fx": [
+  {
+   "kind": "Beam",
+   "color": "#ffe6b0",
+   "amount": 0.5,
+   "length": 0.9,
+   "width": 0.2,
+   "turn": -130,
+   "tilt": 42,
+   "lift": 0,
+   "at": [
+    -0.6436707003585475,
+    0.9310135022691957,
+    0.23008556338571556
+   ],
+   "n": [
+    0.7071072026550577,
+    0.7071063597177766,
+    -1.1520224821348817e-7
+   ]
+  }
+ ]
+}

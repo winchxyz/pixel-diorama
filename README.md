@@ -36,13 +36,17 @@ You drop a model. The editor draws it at a low resolution with hard pixels, cuts
 </p>
 
 <p align="center">
+  <img src="docs/templates.png" width="798" alt="Four of the templates: a café at night, a fairy's brewing cave with a waterfall, a sunny bedroom and a spell book with a glowing red stone">
+</p>
+
+<p align="center">
   <img src="docs/ui.png" alt="The editor: the scene on the left with a ring on every lamp, the lamp settings on the right">
 </p>
 
 ## Features
 
 - **Your own models.** GLB, GLTF, FBX, OBJ, STL and PLY. Draco and meshopt compression are supported.
-- **Templates.** One click loads a detailed scene with lamps and smoke already placed.
+- **Templates.** Five scenes, from a night street corner to a spell book, load in one click with lamps, effects and weather already placed.
 - **Animation.** The model's own clips play, each a whole number of times, so the loop closes. Clips that move different parts play together; when they are alternatives (idle, walk, run), pick one.
 - **Two lenses.** Perspective or isometric. The camera turns around the model or stands still. Drag to turn and tilt, Shift-drag to slide the frame, scroll to zoom, double-click to centre.
 - **Lamps.** Up to six, each with a colour, power, reach, flicker and shadows. A ring marks each one on the scene: drag the ring to move the lamp.
@@ -120,7 +124,7 @@ Then open http://127.0.0.1:5187.
 | `src/app.js` | The editor: panel, placing, markers, export, saved setups |
 | `src/palette.js`, `src/gif.js`, `src/mp4.js` | k-means palette, GIF writer, MP4 writer (WebCodecs) |
 | `samples/`, `src/samples.js` | The templates: a model, its setup and a thumbnail each |
-| `tools/` | Local server and headless checks |
+| `tools/` | Local server, headless checks and `pack.mjs`, which packs a glTF folder into one small GLB |
 
 Headless renders for checking changes (they need `playwright-core`; set `PLAYWRIGHT` to its folder):
 
@@ -146,6 +150,16 @@ node tools/scene.mjs out
 
 Code: [MIT](LICENSE).
 
-Template model: [Littlest Tokyo](https://artstation.com/artwork/1AGwX) by [Glen Fox](https://artstation.com/glenatron), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It is used unchanged in `samples/` and shown in the images above.
+Template models, all [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
+
+| Template | Model | Author |
+| --- | --- | --- |
+| Night corner | [Littlest Tokyo](https://artstation.com/artwork/1AGwX) | [Glen Fox](https://artstation.com/glenatron) |
+| Late café | [(FREE) Isometric Cafe](https://sketchfab.com/3d-models/free-isometric-cafe-a945f20219c44e94a77cf76929368470) | [LowPolyBoy](https://sketchfab.com/lowPolyBoy) |
+| Fairy brew | [DAE Crib - Fairy's Magic Brew Boutique](https://sketchfab.com/3d-models/dae-crib-fairys-magic-brew-boutique-e07ecacebd3f4a06a566139310162bf1) | [Julija_Prysmantaite](https://sketchfab.com/Julija_Prysmantaite) |
+| Morning room | [Tiny Isometric Room](https://sketchfab.com/3d-models/tiny-isometric-room-6db0b351424141099e30834c6115f40a) | [3DECraft](https://sketchfab.com/3DECraft) |
+| Spell book | [Magic Book [Stylized]](https://sketchfab.com/3d-models/magic-book-stylized-6aa861a786824ff0b9553b851422f09a) | [MAR.COS.](https://sketchfab.com/mar.cos.) |
+
+Littlest Tokyo is used unchanged and shown in the images above. The other four were packed for the web with `tools/pack.mjs`: textures resized to 1024 pixels, roughness, occlusion and transmission maps left out. Two more changes: the café's outer wall no longer glows, and the room lost its painted light ray and the glow of its walls, so the editor's own light can work.
 
 Bundled: three.js and its loaders (MIT), Draco decoder (Apache 2.0), meshoptimizer decoder (MIT), fflate (MIT), Inter typeface (SIL Open Font License 1.1).

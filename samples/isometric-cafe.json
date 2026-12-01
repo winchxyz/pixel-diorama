@@ -1,0 +1,154 @@
+{
+ "credit": "(FREE) Isometric Cafe by LowPolyBoy · CC BY 4.0",
+ "preset": "Custom",
+ "params": {
+  "height": 266,
+  "aspect": "1:1",
+  "grade": 0.15,
+  "lightCol": "#ffd8a8",
+  "darkCol": "#141026",
+  "shadowCol": "#0e0a20",
+  "shadowMix": 0.7,
+  "keep": 1,
+  "colors": 44,
+  "dither": 0.25,
+  "lightAz": 40,
+  "lightEl": 45,
+  "exposure": 0.7,
+  "daylight": 0.32,
+  "bands": 4,
+  "soft": 0,
+  "fill": 0.3,
+  "rim": 0,
+  "creases": 0.6,
+  "edges": 0.3,
+  "outline": 0,
+  "bg": "#07060c",
+  "glow": 0.3,
+  "bloom": 0.7,
+  "particles": 40,
+  "particleCol": "#ffe8c0",
+  "particleMove": "Dust",
+  "particleSize": 1,
+  "wind": 0,
+  "fog": 0,
+  "fogCol": "#9fb4c8",
+  "fogHeight": 0.25,
+  "sky": 0,
+  "skyCol": "#1b2a5a",
+  "stars": 0,
+  "base": false,
+  "lens": "Isometric",
+  "camEl": 30,
+  "zoom": 1.05,
+  "panX": 0,
+  "panY": 0,
+  "startAngle": -35,
+  "turns": 0,
+  "push": 0,
+  "seconds": 10,
+  "clip": "All",
+  "animSpeed": 1
+ },
+ "lights": [
+  {
+   "kind": "Lamp",
+   "color": "#ffc070",
+   "power": 2.6,
+   "range": 1,
+   "lift": 0.2,
+   "flicker": 0.05,
+   "shadow": true,
+   "at": [
+    0.5936155306139921,
+    0.8858397428712238,
+    -0.030662579431651266
+   ],
+   "n": [
+    -1,
+    0,
+    0
+   ]
+  },
+  {
+   "kind": "Lamp",
+   "color": "#ffc880",
+   "power": 2,
+   "range": 0.8,
+   "lift": 0.2,
+   "flicker": 0.1,
+   "shadow": true,
+   "at": [
+    -0.419160363471868,
+    0.6685869335879048,
+    -0.6270393484811769
+   ],
+   "n": [
+    0,
+    0,
+    1
+   ]
+  },
+  {
+   "kind": "Lamp",
+   "color": "#ffb060",
+   "power": 1.6,
+   "range": 0.6,
+   "lift": 0.25,
+   "flicker": 0.15,
+   "shadow": true,
+   "at": [
+    -0.039512310065831086,
+    0.6148358657697045,
+    0.09728483973158655
+   ],
+   "n": [
+    -0.7793611564858233,
+    0,
+    0.6265749657950597
+   ]
+  }
+ ],
+ "fx": [
+  {
+   "kind": "Smoke",
+   "color": "#ffffff",
+   "amount": 0.5,
+   "height": 0.2,
+   "spread": 0.06,
+   "strands": 2,
+   "lift": 0,
+   "name": "Steam",
+   "at": [
+    -0.6448823178373521,
+    0.46665975674389293,
+    0.10387913941676363
+   ],
+   "n": [
+    -0.7458000667717054,
+    0.3584370725291135,
+    0.5615203695682632
+   ]
+  },
+  {
+   "kind": "Smoke",
+   "color": "#ffffff",
+   "amount": 0.5,
+   "height": 0.25,
+   "spread": 0.08,
+   "strands": 3,
+   "lift": 0,
+   "name": "Steam",
+   "at": [
+    0.47613252858507055,
+    0.5402860061891256,
+    -0.2714335929509094
+   ],
+   "n": [
+    0,
+    1,
+    0
+   ]
+  }
+ ]
+}
