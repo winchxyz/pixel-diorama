@@ -35,7 +35,7 @@ You drop a model. The editor draws it at a low resolution with hard pixels, cuts
 ## Features
 
 - **Your own models.** GLB, GLTF, FBX, OBJ, STL and PLY. Draco and meshopt compression are supported.
-- **A sample scene.** One click loads a detailed street corner with lamps and smoke already placed.
+- **Templates.** One click loads a detailed scene with lamps and smoke already placed.
 - **Animation.** The model's own clips play, each a whole number of times, so the loop closes. Clips that move different parts play together; when they are alternatives (idle, walk, run), pick one.
 - **Two lenses.** Perspective or isometric. The camera turns around the model or stands still. Drag to turn and tilt, Shift-drag to slide the frame, scroll to zoom, double-click to centre.
 - **Lamps.** Up to six, each with a colour, power, reach, flicker and shadows. A ring marks each one on the scene: drag the ring to move the lamp.
@@ -54,7 +54,7 @@ You drop a model. The editor draws it at a low resolution with hard pixels, cuts
 ## Use it
 
 1. Open **https://winchxyz.github.io/pixel-diorama/**
-2. Drop a model on the stage, or press *Try the sample scene*.
+2. Drop a model on the stage, or pick a template.
 3. Pick a look. In *Scene*, press *Add lamp* and click the model.
 4. Press *Save* and choose PNG, GIF or Video.
 
@@ -105,7 +105,7 @@ Then open http://127.0.0.1:5187.
 | `src/engine.js` | The renderer: passes, shaders, lamps, smoke, camera, palette |
 | `src/app.js` | The editor: panel, placing, markers, export, saved setups |
 | `src/palette.js`, `src/gif.js`, `src/mp4.js` | k-means palette, GIF writer, MP4 writer (WebCodecs) |
-| `samples/` | The sample model and its setup |
+| `samples/`, `src/samples.js` | The templates: a model, its setup and a thumbnail each |
 | `tools/` | Local server and headless checks |
 
 Headless renders for checking changes (they need `playwright-core`; set `PLAYWRIGHT` to its folder):
@@ -132,6 +132,6 @@ node tools/scene.mjs out
 
 Code: [MIT](LICENSE).
 
-Sample model: [Littlest Tokyo](https://artstation.com/artwork/1AGwX) by [Glen Fox](https://artstation.com/glenatron), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It is used unchanged in `samples/` and shown in the images above.
+Template model: [Littlest Tokyo](https://artstation.com/artwork/1AGwX) by [Glen Fox](https://artstation.com/glenatron), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It is used unchanged in `samples/` and shown in the images above.
 
 Bundled: three.js and its loaders (MIT), Draco decoder (Apache 2.0), meshoptimizer decoder (MIT), fflate (MIT), Inter typeface (SIL Open Font License 1.1).

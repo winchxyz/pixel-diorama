@@ -4,6 +4,7 @@ import { loadModel, filesFromList } from './loaders.js';
 import { GifWriter } from './gif.js';
 import { pickAvc, encodeMp4 } from './mp4.js';
 import { PRESETS } from './presets.js';
+import { SAMPLES, sampleUrl } from './samples.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('view');
@@ -316,6 +317,13 @@ function buildPanel() {
     root.append(pane);
     panes[name] = { button, pane };
   }
+  // templates lead the Look tab
+  const tpl = el('section', 'card');
+  tpl.append(el('h2', null, 'Templates'));
+  const tiles = el('div', 'tiles');
+  buildTiles(tiles);
+  tpl.append(tiles);
+  panes.Look.pane.append(tpl);
   for (const sec of SECTIONS) {
     if (sec.items) { panes[sec.tab].pane.append(buildItems(sec.items)); continue; }
     const d = el('section', 'card');
@@ -464,23 +472,34 @@ $('file').addEventListener('change', (e) => { openFiles(filesFromList(e.target.f
 $('choose').addEventListener('click', () => $('file').click());
 $('goSave').addEventListener('click', () => showTab('Save'));
 
-// The sample: a model that ships with the editor, with lamps and smoke already placed.
-const SAMPLE = { name: 'littlest-tokyo.glb', url: './samples/littlest-tokyo.glb', setup: './samples/littlest-tokyo.json' };
-async function openSample() {
-  toast('Loading the sample scene…');
+// Templates: models that ship with the editor, with lamps and smoke already placed.
+async function openSample(id = SAMPLES[0].id) {
+  toast('Loading the template…');
   try {
     const [model, setup] = await Promise.all([
-      loadModel([{ name: SAMPLE.name, url: SAMPLE.url }]),
-      fetch(SAMPLE.setup).then((r) => r.json()),
+      loadModel([{ name: `${id}.glb`, url: sampleUrl(id, 'glb') }]),
+      fetch(sampleUrl(id, 'json')).then((r) => r.json()),
     ]);
     adopt(model, setup);
     toast('');
   } catch (err) {
     console.error(err);
-    toast(`Could not load the sample: ${err.message}`, 6000);
+    toast(`Could not load the template: ${err.message}`, 6000);
   }
 }
-$('sample').addEventListener('click', openSample);
+
+// one picture button per template, on the start screen and in the Look tab
+function buildTiles(root) {
+  for (const s of SAMPLES) {
+    const b = el('button', 'tile');
+    const img = el('img');
+    Object.assign(img, { src: sampleUrl(s.id, 'png'), alt: '', width: 133, height: 133, loading: 'lazy' });
+    b.append(img, el('span', null, s.title));
+    b.addEventListener('click', () => openSample(s.id));
+    root.append(b);
+  }
+}
+buildTiles($('templates'));
 
 // the live star count, asked for at most once an hour
 (function stars() {
